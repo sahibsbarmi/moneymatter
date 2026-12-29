@@ -22,7 +22,9 @@ import budgetPlansRoutes from './routes/budget-plans.route';
 import calendarRoutes from './routes/calendar.route';
 import categoriesRoutes from './routes/categories.route';
 import clientLogsRoutes from './routes/client-logs.route';
+import creditCardsRoutes from './routes/credit-cards.route';
 import modelsCurrenciesRoutes from './routes/currencies.route';
+import debtPlanRoutes from './routes/debt-plan.route';
 import demoRoutes from './routes/demo.route';
 import exchangeRatesRoutes from './routes/exchange-rates';
 import githubRoutes from './routes/github.route';
@@ -209,6 +211,8 @@ export function setupRoutes(app: Express) {
   app.use(`${API_PREFIX}/brand-logos`, brandLogosRoutes);
   app.use(`${API_PREFIX}/vehicles`, vehiclesRoutes);
   app.use(`${API_PREFIX}/loans`, loansRoutes);
+  app.use(`${API_PREFIX}/credit-cards`, creditCardsRoutes);
+  app.use(`${API_PREFIX}/debt-plan`, debtPlanRoutes);
   app.use(`${API_PREFIX}/share`, shareRoutes);
   app.use(`${API_PREFIX}/investments`, investmentsRoutes);
   app.use(`${API_PREFIX}/venture`, ventureRoutes);

@@ -15,7 +15,9 @@ import {
   RepeatIcon,
   RocketIcon,
   TargetIcon,
+  TrendingDownIcon,
   TrendingUpIcon,
+  WalletCardsIcon,
   WalletIcon,
   WrenchIcon,
   ZapIcon,
@@ -41,6 +43,8 @@ export const SIDEBAR_NAV_PAGES: Record<SidebarNavPageId, SidebarNavPage> = {
   dashboard: { routeName: ROUTES_NAMES.home, labelKey: 'navigation.dashboard', icon: LayoutDashboardIcon },
   accountsList: { routeName: ROUTES_NAMES.accounts, labelKey: 'navigation.accountsList', icon: WalletIcon },
   loans: { routeName: ROUTES_NAMES.loans, labelKey: 'navigation.loans', icon: HandCoinsIcon },
+  creditCards: { routeName: ROUTES_NAMES.creditCards, labelKey: 'navigation.creditCards', icon: WalletCardsIcon },
+  debtPayoff: { routeName: ROUTES_NAMES.debtPayoff, labelKey: 'navigation.debtPayoff', icon: TrendingDownIcon },
   investments: { routeName: ROUTES_NAMES.investments, labelKey: 'navigation.investments', icon: TrendingUpIcon },
   venture: { routeName: ROUTES_NAMES.venture, labelKey: 'navigation.venture', icon: RocketIcon },
   transactionsList: {

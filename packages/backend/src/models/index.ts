@@ -22,6 +22,7 @@ import BudgetPlansModel from './budget-plans.model';
 import CategoriesModel from './categories.model';
 import CategoryTagsModel from './category-tags.model';
 import { connection } from './connection';
+import CreditCardDetailsModel from './credit-card-details.model';
 import CurrenciesModel from './currencies.model';
 import DeviceTokensModel from './device-tokens.model';
 import ExchangeRatesModel from './exchange-rates.model';
@@ -180,6 +181,7 @@ const models = [
   VentureEventLinksModel,
   VehiclesModel,
   LoanDetailsModel,
+  CreditCardDetailsModel,
   LoanPaymentTagsModel,
   TransactionAutomationsModel,
   TransactionAttachmentsModel,

@@ -1,0 +1,56 @@
+---
+title: Credit cards and debt payoff
+description: Track credit card statements, minimum payments and due dates in MoneyMatter, and plan how to pay off your debts with extra cash.
+sidebar:
+  order: 8
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+## Credit cards
+
+**Accounts** → **Credit cards** lists every active account in the **Credit card** category that you own.
+
+<Steps>
+
+1. Click **Add card**, or change an existing account's category to **Credit card**.
+2. Click **Add card details** next to the card.
+3. Enter the statement closing day, the payment due day, the APR and how the minimum payment is worked out.
+
+</Steps>
+
+- **Statement left** is the card's balance on the last closing day, minus payments and other credits since then.
+- **Minimum left** is the larger of a percent of the statement and a fixed amount, with the month's interest on top if you tick **Plus the month's interest**. If your statement shows a different minimum, type it in. It applies to that statement only.
+- **Past due** means the due date has passed and the payments recorded since the closing day don't cover the minimum.
+
+Record card payments as [transfers](/transfers-and-refunds/how-transfers-work/) from your bank account to the card. They aren't spending, because the purchases already are.
+
+## Debt payoff
+
+**Accounts** → **Debt payoff** works out how much extra you can pay each month and which debt it should go to.
+
+**Extra cash = income − bills − minimum payments − everyday spending**
+
+- **Income** is your active recurring income. Without any, it's your average income over up to 6 full months.
+- **Bills** are your active [recurring payments](/planned/recurring-payments/), without loans.
+- **Everyday spending** is your average spending over the same months, minus bills and loan payments. You can type your own amount.
+- **Put toward debt** is all the extra cash, unless you type another amount.
+
+### Payoff methods
+
+| Method | Extra money goes to |
+| --- | --- |
+| **Avalanche** | The highest interest rate. It usually costs the least interest. |
+| **Snowball** | The smallest balance. |
+| **Credit usage** | The card closest to its limit. |
+| **My order** | The order you set with the arrows in the table. |
+
+When a debt is paid off, its payment moves on to the next one, so the monthly total stays the same.
+
+Mortgages are left out at first. Use the **In plan** switch to add or leave out any debt. One that's left out keeps its regular payment.
+
+<Aside type="note" title="Good to know">
+- The plan only shows what to pay. It doesn't move money or record payments.
+- It assumes you pay new card purchases in full and that interest rates stay the same.
+- Debts in other currencies are converted at today's rate.
+</Aside>

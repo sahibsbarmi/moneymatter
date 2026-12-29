@@ -95,6 +95,18 @@ const routes: RouteRecordRaw[] = [
         meta: { navItem: 'loans', i18nChunks: ['pages/loans', 'pages/transactions', 'pages/account'] },
       },
       {
+        path: '/credit-cards',
+        name: ROUTES_NAMES.creditCards,
+        component: () => import('@/pages/credit-cards/index.vue'),
+        meta: { navItem: 'creditCards', i18nChunks: ['pages/debts'] },
+      },
+      {
+        path: '/debt-payoff',
+        name: ROUTES_NAMES.debtPayoff,
+        component: () => import('@/pages/debt-payoff/index.vue'),
+        meta: { navItem: 'debtPayoff', i18nChunks: ['pages/debts'] },
+      },
+      {
         path: '/investments',
         name: ROUTES_NAMES.investments,
         component: () => import('@/pages/investments/investments.vue'),

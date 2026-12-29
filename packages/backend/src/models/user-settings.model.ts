@@ -19,6 +19,9 @@ import {
   DASHBOARD_WIDGET_MAX_H,
   type Equals,
   type Expect,
+  DEBT_PLAN_MAX_DEBTS,
+  DEBT_STRATEGIES,
+  type DebtPlanSettings,
   FIRE_HISTORY_BASELINE_MONTH,
   FIRE_HISTORY_MAX_ENTRIES,
   FIRE_LIMITS,
@@ -309,6 +312,8 @@ const ZodSidebarNavSchema = z.object({
   dashboard: optionalFlag,
   accountsList: optionalFlag,
   loans: optionalFlag,
+  creditCards: optionalFlag,
+  debtPayoff: optionalFlag,
   investments: optionalFlag,
   venture: optionalFlag,
   transactionsList: optionalFlag,
@@ -473,6 +478,17 @@ const ZodCategoryOrderKeySchema = z
   .string()
   .refine((key) => key === CATEGORY_ORDER_ROOT_KEY || z.uuid().safeParse(key).success);
 
+const debtPlanAccountIds = z.array(z.uuid()).max(DEBT_PLAN_MAX_DEBTS);
+const debtPlanAmount = z.number().min(0).max(1e12).nullable();
+
+const ZodDebtPlanSettingsSchema = z.object({
+  strategy: z.enum(DEBT_STRATEGIES).optional(),
+  customOrder: debtPlanAccountIds.optional(),
+  excludedAccountIds: debtPlanAccountIds.optional(),
+  everydaySpending: debtPlanAmount.optional(),
+  extraPayment: debtPlanAmount.optional(),
+});
+
 const fireRange = ({ key }: { key: keyof typeof FIRE_LIMITS }) =>
   z.number().min(FIRE_LIMITS[key].min).max(FIRE_LIMITS[key].max);
 
@@ -607,6 +623,7 @@ export const ZodSettingsSchema = z.object({
   fire: ZodFireSettingsSchema.optional(),
   // Server-owned, oldest first: written by the PATCH that changes `fire`.
   fireHistory: z.array(ZodFireSettingsSnapshotSchema).max(FIRE_HISTORY_MAX_ENTRIES).optional(),
+  debtPlan: ZodDebtPlanSettingsSchema.optional(),
   payday: ZodPaydaySchema.optional(),
   unrealizedLossAlerts: ZodUnrealizedLossAlertsSchema.optional(),
   review: ZodReviewSettingsSchema.optional(),
@@ -711,6 +728,7 @@ export const ZodSettingsPatchSchema = z.object({
   currencyDisplay: z.enum(CURRENCY_DISPLAY_PREFERENCES).optional(),
   colorTheme: ZodColorThemeSchema.extend({ custom: ZodCustomColorThemeSchema.partial().optional() }).optional(),
   fire: ZodFireSettingsSchema.optional(),
+  debtPlan: ZodDebtPlanSettingsSchema.optional(),
   payday: ZodPaydaySchema.optional(),
   unrealizedLossAlerts: ZodUnrealizedLossAlertsSchema.optional(),
   review: ZodReviewSettingsSchema.optional(),
@@ -751,6 +769,11 @@ export type ReviewSettingsSchemaIsInSync = Expect<Equals<z.infer<typeof ZodRevie
 /** @public exported only so the assertion isn't flagged as unused. */
 export type NotificationPreferencesSchemaIsInSync = Expect<
   Equals<z.infer<typeof ZodNotificationPreferencesSchema>, NotificationPreferences>
+>;
+
+/** @public exported only so the assertion isn't flagged as unused. */
+export type DebtPlanSettingsSchemaIsInSync = Expect<
+  Equals<z.infer<typeof ZodDebtPlanSettingsSchema>, DebtPlanSettings>
 >;
 
 /** @public exported only so the assertion isn't flagged as unused. */

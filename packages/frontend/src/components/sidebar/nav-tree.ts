@@ -29,7 +29,10 @@ const pageNodes = ({ ids }: { ids: SidebarNavPageId[] }): NavPageNode[] => ids.m
 
 export const DEFAULT_NAV_TREE: readonly NavNode[] = [
   { id: 'dashboard' },
-  { id: 'accounts', children: pageNodes({ ids: ['accountsList', 'loans', 'investments', 'venture'] }) },
+  {
+    id: 'accounts',
+    children: pageNodes({ ids: ['accountsList', 'creditCards', 'loans', 'debtPayoff', 'investments', 'venture'] }),
+  },
   {
     id: 'transactions',
     children: pageNodes({ ids: ['transactionsList', 'review', 'transactionGroups', 'optimizations', 'automations'] }),

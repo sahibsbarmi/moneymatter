@@ -5,6 +5,7 @@ import type {
   CategoryOrder,
   ColorThemeSettings,
   DashboardDensity,
+  DebtPlanSettings,
   FireSettings,
   FireSettingsSnapshot,
   PAYMENT_TYPES,
@@ -199,6 +200,7 @@ export interface UserSettingsSchema {
   colorTheme?: ColorThemeSettings;
   /** The user's IANA zone: decides which day transactions, reminders and analytics fall on. */
   timezone?: string;
+  debtPlan?: DebtPlanSettings;
   fire?: FireSettings;
   /** Server-written monthly FIRE settings snapshots, read by the pace comparison. */
   fireHistory?: FireSettingsSnapshot[];

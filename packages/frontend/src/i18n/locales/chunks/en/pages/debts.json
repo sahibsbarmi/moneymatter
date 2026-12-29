@@ -1,0 +1,139 @@
+{
+  "creditCards": {
+    "title": "Credit cards",
+    "addCard": "Add card",
+    "loadError": "Failed to load credit cards.",
+    "tryAgain": "Try again",
+    "addTerms": "Add card details",
+    "editTerms": "Edit details of {name}",
+    "empty": {
+      "title": "No credit cards yet",
+      "description": "Add a card to see its statement balance, minimum payment and due date."
+    },
+    "summary": {
+      "owed": "Total owed",
+      "utilization": "Credit used",
+      "statementsDue": "Statements left to pay",
+      "minimumsDue": "Minimums left to pay"
+    },
+    "table": {
+      "card": "Card",
+      "owed": "Owed now",
+      "limit": "Limit",
+      "used": "{percent}% used",
+      "statement": "Statement left",
+      "ofStatement": "of {amount}",
+      "minimum": "Minimum left",
+      "due": "Due",
+      "apr": "APR"
+    },
+    "status": {
+      "due": "To pay",
+      "minimum-paid": "Minimum paid",
+      "paid": "Paid",
+      "overdue": "Past due"
+    },
+    "form": {
+      "description": "You'll find these on the card's statement.",
+      "statementDay": "Statement closing day",
+      "dueDay": "Payment due day",
+      "apr": "APR",
+      "minimumTitle": "Minimum payment: the larger of",
+      "minPercent": "Percent of balance",
+      "minFloor": "Fixed amount",
+      "plusInterest": "Plus the month's interest",
+      "statementMinimum": "Minimum on the {date} statement",
+      "calculated": "Calculated",
+      "save": "Save",
+      "cancel": "Cancel",
+      "saved": "Card details saved",
+      "saveError": "Couldn't save the card details",
+      "errors": {
+        "day": "Enter a whole number",
+        "range": "Out of range"
+      }
+    }
+  },
+  "debtPayoff": {
+    "title": "Debt payoff",
+    "loadError": "Failed to load your debts.",
+    "tryAgain": "Try again",
+    "never": "Over 50 years",
+    "empty": {
+      "title": "No debts to pay off",
+      "description": "Credit cards and loans with a balance show up here."
+    },
+    "incomplete": {
+      "title": "Not in the plan yet, so the extra cash below is too high",
+      "card": "needs its card details",
+      "loan": "needs a minimum or planned payment"
+    },
+    "cashFlow": {
+      "title": "Expected each month",
+      "income": "Income",
+      "incomeHint": {
+        "recurring": "Your active recurring income.",
+        "average": "No recurring income is set up, so this is your average over the last {count} full months."
+      },
+      "bills": "Bills",
+      "billsHint": "Your active recurring payments, without loans.",
+      "minimums": "Minimum payments",
+      "minimumsHint": "This month's required payments on all your debts. A debt left out of the plan counts at its planned payment.",
+      "everyday": "Everyday spending",
+      "everydayHint": "Average spending over the last {count} full months, minus bills and loan payments. Type your own amount, or clear it to use the average.",
+      "leftover": "Extra cash",
+      "extra": "Put toward debt",
+      "extraHint": "All the extra cash by default. Type a smaller amount to keep some.",
+      "shortfall": "Expected spending is {amount} above income, so there is nothing extra to pay.",
+      "aboveLeftover": "This is more than the extra cash you're expected to have."
+    },
+    "strategy": {
+      "title": "Payoff method",
+      "debtFree": "Debt-free",
+      "interest": "Interest",
+      "saved": "{count} month sooner and {amount} less interest than paying only the minimums | {count} months sooner and {amount} less interest than paying only the minimums",
+      "neverWithMinimums": "Paying only the minimums would take over 50 years",
+      "avalanche": {
+        "name": "Avalanche",
+        "description": "Highest interest rate first"
+      },
+      "snowball": {
+        "name": "Snowball",
+        "description": "Smallest balance first"
+      },
+      "utilization": {
+        "name": "Credit usage",
+        "description": "Card closest to its limit first"
+      },
+      "custom": {
+        "name": "My order",
+        "description": "The order you set in the table"
+      }
+    },
+    "payments": {
+      "title": "Payments this month",
+      "debt": "Debt",
+      "balance": "Balance",
+      "apr": "APR",
+      "minimum": "Minimum",
+      "extra": "Extra",
+      "total": "Pay",
+      "paidOff": "Paid off",
+      "include": "In plan",
+      "includeHint": "A debt left out keeps its regular payment and never gets extra money.",
+      "includeDebt": "Include {name} in the plan",
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down",
+      "totals": "Total"
+    },
+    "schedule": {
+      "title": "Month by month",
+      "month": "Month",
+      "extraTo": "Extra goes to",
+      "payment": "Payment",
+      "interest": "Interest",
+      "balance": "Balance left",
+      "showAll": "Show all {count} months"
+    }
+  }
+}

@@ -23,6 +23,8 @@ export * from './goals';
 export * from './subscriptions';
 export * from './calendar';
 export * from './loans';
+export * from './credit-cards';
+export * from './debt-plan';
 export * from './vehicles';
 export * from './investments';
 export * from './watchlist';

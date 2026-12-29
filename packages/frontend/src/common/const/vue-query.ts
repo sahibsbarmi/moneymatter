@@ -299,6 +299,10 @@ export const VUE_QUERY_CACHE_KEYS = Object.freeze({
   // No transactionChange prefix: creating or editing a transaction never changes a template.
   transactionTemplatesList: ['transaction-templates-list'] as const,
 
+  // credit cards and debt payoff
+  creditCardsList: [transactionChange, 'credit-cards-list'] as const,
+  debtPlanInputs: [transactionChange, subscriptionChange, 'debt-plan-inputs'] as const,
+
   // loans
   loansList: [transactionChange, 'loans-list'] as const,
   // append the yyyy-MM-dd day when using

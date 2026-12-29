@@ -73,6 +73,8 @@ export interface SidebarNavConfig {
   dashboard?: boolean;
   accountsList?: boolean;
   loans?: boolean;
+  creditCards?: boolean;
+  debtPayoff?: boolean;
   investments?: boolean;
   venture?: boolean;
   transactionsList?: boolean;

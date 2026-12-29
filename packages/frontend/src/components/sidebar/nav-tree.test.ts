@@ -40,7 +40,10 @@ describe('resolveNavTree', () => {
         id: 'transactions',
         children: ['automations', 'transactionsList', 'transactionGroups', 'review', 'optimizations'],
       },
-      { id: 'accounts', children: ['venture', 'accountsList', 'loans', 'trackers', 'recurringPayments'] },
+      {
+        id: 'accounts',
+        children: ['venture', 'accountsList', 'creditCards', 'loans', 'debtPayoff', 'trackers', 'recurringPayments'],
+      },
       { id: 'analytics' },
       { id: 'calendar' },
     ];
@@ -59,7 +62,7 @@ describe('resolveNavTree', () => {
     expect(outline({ layout })).toEqual([
       { id: 'dashboard' },
       { id: 'analytics' },
-      { id: 'accounts', children: ['venture', 'accountsList', 'loans', 'investments'] },
+      { id: 'accounts', children: ['venture', 'accountsList', 'creditCards', 'loans', 'debtPayoff', 'investments'] },
       {
         id: 'transactions',
         children: ['transactionsList', 'review', 'transactionGroups', 'optimizations', 'automations'],
@@ -84,7 +87,9 @@ describe('resolveNavTree', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(tree.find(({ id }) => id === 'accounts')!.children!.map(({ id }) => id)).toEqual([
       'accountsList',
+      'creditCards',
       'loans',
+      'debtPayoff',
       'investments',
       'venture',
     ]);
@@ -109,24 +114,42 @@ describe('buildNavItems', () => {
   it('leaves out hidden pages, still highlighting the group of a hidden one', () => {
     const items = itemsFor({ visibility: { calendar: false, loans: false }, activePage: 'loans' });
     expect(items.map(({ id }) => id)).toEqual(['dashboard', 'accounts', 'transactions', 'planned', 'analytics']);
-    expect(items[1]!.children!.map(({ id }) => id)).toEqual(['accountsList', 'investments', 'venture']);
+    expect(items[1]!.children!.map(({ id }) => id)).toEqual([
+      'accountsList',
+      'creditCards',
+      'debtPayoff',
+      'investments',
+      'venture',
+    ]);
     expect(activeIds({ items })).toEqual(['accounts']);
   });
 
   it('links a group to its first visible page, and drops a group with none', () => {
     const items = itemsFor({
-      visibility: { budget: false, accountsList: false, loans: false, investments: false, venture: false },
+      visibility: {
+        budget: false,
+        accountsList: false,
+        creditCards: false,
+        debtPayoff: false,
+        loans: false,
+        investments: false,
+        venture: false,
+      },
     });
     expect(items.map(({ id }) => id)).toEqual(['dashboard', 'transactions', 'calendar', 'planned', 'analytics']);
     expect(items.find(({ id }) => id === 'planned')!.routeName).toBe(SIDEBAR_NAV_PAGES.goals.routeName);
   });
 
   it('turns a group into a link only when its main page is the last one left', () => {
-    const [, onlyMain] = itemsFor({ visibility: { loans: false, investments: false, venture: false } });
+    const [, onlyMain] = itemsFor({
+      visibility: { creditCards: false, debtPayoff: false, loans: false, investments: false, venture: false },
+    });
     expect(onlyMain).toMatchObject({ id: 'accounts', routeName: SIDEBAR_NAV_PAGES.accountsList.routeName });
     expect(onlyMain!.children).toBeUndefined();
 
-    const [, onlyLoans] = itemsFor({ visibility: { accountsList: false, investments: false, venture: false } });
+    const [, onlyLoans] = itemsFor({
+      visibility: { accountsList: false, creditCards: false, debtPayoff: false, investments: false, venture: false },
+    });
     expect(onlyLoans!.children!.map(({ id }) => id)).toEqual(['loans']);
   });
 

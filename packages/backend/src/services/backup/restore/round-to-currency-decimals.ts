@@ -79,6 +79,8 @@ const COLUMN_CURRENCIES: Record<string, CurrencySource> = {
   'goals.plannedMonthly': { ...OWN, positive: true },
   'goals.achievedAmount': OWN,
   'import-batch-account-effects.absorbedAmount': ACCOUNT,
+  'credit-card-details.minPaymentFloor': ACCOUNT,
+  'credit-card-details.statementMinimum': ACCOUNT,
   'loan-details.originalPrincipal': ACCOUNT,
   'loan-details.minPayment': ACCOUNT,
   'loan-details.plannedPayment': ACCOUNT,

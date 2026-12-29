@@ -38,6 +38,8 @@ export const MONEY_COLUMNS: readonly MoneyColumnSpec[] = [
   { table: 'BudgetLineGoals', column: 'fundingCap' },
   { table: 'BudgetPlans', column: 'expectedIncome' },
   { table: 'GoalAccounts', column: 'fixedAmount' },
+  { table: 'CreditCardDetails', column: 'minPaymentFloor' },
+  { table: 'CreditCardDetails', column: 'statementMinimum' },
   { table: 'Goals', column: 'targetAmount' },
   { table: 'Goals', column: 'plannedMonthly' },
   { table: 'Goals', column: 'achievedAmount' },

@@ -25,7 +25,7 @@ describe('buildSidebarPatch', () => {
           id: 'transactions',
           children: ['transactionsList', 'review', 'transactionGroups', 'optimizations', 'automations'],
         },
-        { id: 'accounts', children: ['accountsList', 'loans', 'investments', 'venture'] },
+        { id: 'accounts', children: ['accountsList', 'creditCards', 'loans', 'debtPayoff', 'investments', 'venture'] },
         { id: 'dashboard' },
       ],
       sidebarSectionsOrder: ['loans', 'assets', 'vehicles', 'ventures', 'portfolios'],

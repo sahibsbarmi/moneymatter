@@ -1,0 +1,3754 @@
+diff --git a/packages/backend/src/common/lib/money-columns.ts b/packages/backend/src/common/lib/money-columns.ts
+index 1e4b081..8a1d379 100644
+--- a/packages/backend/src/common/lib/money-columns.ts
++++ b/packages/backend/src/common/lib/money-columns.ts
+@@ -38,6 +38,8 @@ export const MONEY_COLUMNS: readonly MoneyColumnSpec[] = [
+   { table: 'BudgetLineGoals', column: 'fundingCap' },
+   { table: 'BudgetPlans', column: 'expectedIncome' },
+   { table: 'GoalAccounts', column: 'fixedAmount' },
++  { table: 'CreditCardDetails', column: 'minPaymentFloor' },
++  { table: 'CreditCardDetails', column: 'statementMinimum' },
+   { table: 'Goals', column: 'targetAmount' },
+   { table: 'Goals', column: 'plannedMonthly' },
+   { table: 'Goals', column: 'achievedAmount' },
+diff --git a/packages/backend/src/controllers/credit-cards/get-credit-cards.ts b/packages/backend/src/controllers/credit-cards/get-credit-cards.ts
+new file mode 100644
+index 0000000..cbf341d
+--- /dev/null
++++ b/packages/backend/src/controllers/credit-cards/get-credit-cards.ts
+@@ -0,0 +1,8 @@
++import { createController } from '@controllers/helpers/controller-factory';
++import { requestTimezone } from '@controllers/helpers/request-timezone';
++import { getCreditCards } from '@services/credit-cards/get-credit-cards.service';
++import { z } from 'zod';
++
++export default createController(z.object({}), async ({ user, req }) => ({
++  data: await getCreditCards({ userId: user.id, timezone: await requestTimezone({ req }) }),
++}));
+diff --git a/packages/backend/src/controllers/credit-cards/upsert-credit-card.ts b/packages/backend/src/controllers/credit-cards/upsert-credit-card.ts
+new file mode 100644
+index 0000000..c3766c6
+--- /dev/null
++++ b/packages/backend/src/controllers/credit-cards/upsert-credit-card.ts
+@@ -0,0 +1,20 @@
++import { recordId } from '@common/lib/zod/custom-types';
++import { createController } from '@controllers/helpers/controller-factory';
++import { requestTimezone } from '@controllers/helpers/request-timezone';
++import { getCreditCards } from '@services/credit-cards/get-credit-cards.service';
++import { upsertCreditCard } from '@services/credit-cards/upsert-credit-card.service';
++import { upsertCreditCardBodySchema } from '@services/credit-cards/zod-schemas';
++import { z } from 'zod';
++
++const schema = z.object({
++  params: z.object({ accountId: recordId() }),
++  body: upsertCreditCardBodySchema,
++});
++
++export default createController(schema, async ({ user, params: { accountId }, body, req }) => {
++  const timezone = await requestTimezone({ req });
++  await upsertCreditCard({ userId: user.id, accountId, timezone, ...body });
++  const [card] = await getCreditCards({ userId: user.id, timezone, accountId });
++
++  return { data: card! };
++});
+diff --git a/packages/backend/src/controllers/debt-plan/get-debt-plan-inputs.ts b/packages/backend/src/controllers/debt-plan/get-debt-plan-inputs.ts
+new file mode 100644
+index 0000000..1e531b8
+--- /dev/null
++++ b/packages/backend/src/controllers/debt-plan/get-debt-plan-inputs.ts
+@@ -0,0 +1,8 @@
++import { createController } from '@controllers/helpers/controller-factory';
++import { requestTimezone } from '@controllers/helpers/request-timezone';
++import { getDebtPlanInputs } from '@services/debt-plan/get-debt-plan-inputs.service';
++import { z } from 'zod';
++
++export default createController(z.object({}), async ({ user, req }) => ({
++  data: await getDebtPlanInputs({ userId: user.id, timezone: await requestTimezone({ req }) }),
++}));
+diff --git a/packages/backend/src/migrations/20261229000000-create-credit-card-details.ts b/packages/backend/src/migrations/20261229000000-create-credit-card-details.ts
+new file mode 100644
+index 0000000..3626bd0
+--- /dev/null
++++ b/packages/backend/src/migrations/20261229000000-create-credit-card-details.ts
+@@ -0,0 +1,55 @@
++import { DataTypes, QueryInterface } from 'sequelize';
++
++module.exports = {
++  up: async (queryInterface: QueryInterface): Promise<void> => {
++    await queryInterface.sequelize.transaction(async (transaction) => {
++      await queryInterface.createTable(
++        'CreditCardDetails',
++        {
++          id: { type: DataTypes.UUID, primaryKey: true, allowNull: false },
++          accountId: {
++            type: DataTypes.UUID,
++            allowNull: false,
++            unique: true,
++            references: { model: 'Accounts', key: 'id' },
++            onUpdate: 'CASCADE',
++            onDelete: 'CASCADE',
++          },
++          userId: {
++            type: DataTypes.INTEGER,
++            allowNull: false,
++            references: { model: 'Users', key: 'id' },
++            onUpdate: 'CASCADE',
++            onDelete: 'CASCADE',
++          },
++          statementDay: { type: DataTypes.SMALLINT, allowNull: false },
++          dueDay: { type: DataTypes.SMALLINT, allowNull: false },
++          apr: { type: DataTypes.DECIMAL(7, 4), allowNull: false },
++          minPaymentPercent: { type: DataTypes.DECIMAL(7, 4), allowNull: false },
++          minPaymentFloor: { type: DataTypes.DECIMAL(36, 18), allowNull: false },
++          minPaymentIncludesInterest: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
++          statementMinimum: { type: DataTypes.DECIMAL(36, 18), allowNull: true },
++          statementMinimumFor: { type: DataTypes.DATEONLY, allowNull: true },
++          createdAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
++          updatedAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
++        },
++        { transaction },
++      );
++      await queryInterface.addIndex('CreditCardDetails', ['userId'], { transaction });
++      await queryInterface.sequelize.query(
++        `ALTER TABLE "CreditCardDetails"
++           ADD CONSTRAINT "CreditCardDetails_days_check"
++             CHECK ("statementDay" BETWEEN 1 AND 31 AND "dueDay" BETWEEN 1 AND 31),
++           ADD CONSTRAINT "CreditCardDetails_rates_check"
++             CHECK ("apr" >= 0 AND "apr" < 100 AND "minPaymentPercent" BETWEEN 0 AND 100),
++           ADD CONSTRAINT "CreditCardDetails_amounts_check"
++             CHECK ("minPaymentFloor" >= 0 AND ("statementMinimum" IS NULL OR "statementMinimum" >= 0));`,
++        { transaction },
++      );
++    });
++  },
++
++  down: async (queryInterface: QueryInterface): Promise<void> => {
++    await queryInterface.dropTable('CreditCardDetails');
++  },
++};
+diff --git a/packages/backend/src/models/credit-card-details.model.ts b/packages/backend/src/models/credit-card-details.model.ts
+new file mode 100644
+index 0000000..bfd6f75
+--- /dev/null
++++ b/packages/backend/src/models/credit-card-details.model.ts
+@@ -0,0 +1,67 @@
++import { RecordId } from '@bt/shared/types';
++import { IdColumn } from '@common/types/id-column';
++import { Money } from '@common/types/money';
++import { MoneyField } from '@common/types/money-column';
++import Accounts from '@models/accounts.model';
++import Users from '@models/users.model';
++import { BelongsTo, Column, DataType, ForeignKey, Model, Table } from 'sequelize-typescript';
++
++/** Terms of a credit-card account. The account owns the balance, currency and credit limit. */
++@Table({ tableName: 'CreditCardDetails', timestamps: true, freezeTableName: true })
++export default class CreditCardDetails extends Model {
++  @Column(IdColumn())
++  declare id: RecordId;
++
++  @ForeignKey(() => Accounts)
++  @Column({ type: DataType.UUID, allowNull: false, unique: true })
++  accountId!: RecordId;
++
++  @ForeignKey(() => Users)
++  @Column({ type: DataType.INTEGER, allowNull: false })
++  userId!: number;
++
++  @Column({ type: DataType.SMALLINT, allowNull: false })
++  statementDay!: number;
++
++  @Column({ type: DataType.SMALLINT, allowNull: false })
++  dueDay!: number;
++
++  // Postgres returns DECIMAL columns as strings; parse at the model boundary.
++  @Column({ type: DataType.DECIMAL(7, 4), allowNull: false })
++  get apr(): number {
++    return Number(this.getDataValue('apr'));
++  }
++  set apr(val: number | string) {
++    this.setDataValue('apr', typeof val === 'number' ? val.toFixed(4) : val);
++  }
++
++  @Column({ type: DataType.DECIMAL(7, 4), allowNull: false })
++  get minPaymentPercent(): number {
++    return Number(this.getDataValue('minPaymentPercent'));
++  }
++  set minPaymentPercent(val: number | string) {
++    this.setDataValue('minPaymentPercent', typeof val === 'number' ? val.toFixed(4) : val);
++  }
++
++  @MoneyField()
++  declare minPaymentFloor: Money;
++
++  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false })
++  declare minPaymentIncludesInterest: boolean;
++
++  /** The minimum printed on the statement that closed on `statementMinimumFor`; ignored for any other one. */
++  @MoneyField({ allowNull: true })
++  declare statementMinimum: Money | null;
++
++  @Column({ type: DataType.DATEONLY, allowNull: true })
++  declare statementMinimumFor: string | null;
++
++  declare createdAt: Date;
++  declare updatedAt: Date;
++
++  @BelongsTo(() => Accounts, { as: 'account', foreignKey: 'accountId' })
++  account!: Accounts;
++
++  @BelongsTo(() => Users)
++  user!: Users;
++}
+diff --git a/packages/backend/src/models/index.ts b/packages/backend/src/models/index.ts
+index d3afb6e..e5e0914 100644
+--- a/packages/backend/src/models/index.ts
++++ b/packages/backend/src/models/index.ts
+@@ -22,6 +22,7 @@ import BudgetPlansModel from './budget-plans.model';
+ import CategoriesModel from './categories.model';
+ import CategoryTagsModel from './category-tags.model';
+ import { connection } from './connection';
++import CreditCardDetailsModel from './credit-card-details.model';
+ import CurrenciesModel from './currencies.model';
+ import DeviceTokensModel from './device-tokens.model';
+ import ExchangeRatesModel from './exchange-rates.model';
+@@ -180,6 +181,7 @@ const models = [
+   VentureEventLinksModel,
+   VehiclesModel,
+   LoanDetailsModel,
++  CreditCardDetailsModel,
+   LoanPaymentTagsModel,
+   TransactionAutomationsModel,
+   TransactionAttachmentsModel,
+diff --git a/packages/backend/src/models/user-settings.model.ts b/packages/backend/src/models/user-settings.model.ts
+index 753866b..7311734 100644
+--- a/packages/backend/src/models/user-settings.model.ts
++++ b/packages/backend/src/models/user-settings.model.ts
+@@ -19,6 +19,9 @@ import {
+   DASHBOARD_WIDGET_MAX_H,
+   type Equals,
+   type Expect,
++  DEBT_PLAN_MAX_DEBTS,
++  DEBT_STRATEGIES,
++  type DebtPlanSettings,
+   FIRE_HISTORY_BASELINE_MONTH,
+   FIRE_HISTORY_MAX_ENTRIES,
+   FIRE_LIMITS,
+@@ -309,6 +312,8 @@ const ZodSidebarNavSchema = z.object({
+   dashboard: optionalFlag,
+   accountsList: optionalFlag,
+   loans: optionalFlag,
++  creditCards: optionalFlag,
++  debtPayoff: optionalFlag,
+   investments: optionalFlag,
+   venture: optionalFlag,
+   transactionsList: optionalFlag,
+@@ -473,6 +478,17 @@ const ZodCategoryOrderKeySchema = z
+   .string()
+   .refine((key) => key === CATEGORY_ORDER_ROOT_KEY || z.uuid().safeParse(key).success);
+ 
++const debtPlanAccountIds = z.array(z.uuid()).max(DEBT_PLAN_MAX_DEBTS);
++const debtPlanAmount = z.number().min(0).max(1e12).nullable();
++
++const ZodDebtPlanSettingsSchema = z.object({
++  strategy: z.enum(DEBT_STRATEGIES).optional(),
++  customOrder: debtPlanAccountIds.optional(),
++  excludedAccountIds: debtPlanAccountIds.optional(),
++  everydaySpending: debtPlanAmount.optional(),
++  extraPayment: debtPlanAmount.optional(),
++});
++
+ const fireRange = ({ key }: { key: keyof typeof FIRE_LIMITS }) =>
+   z.number().min(FIRE_LIMITS[key].min).max(FIRE_LIMITS[key].max);
+ 
+@@ -607,6 +623,7 @@ export const ZodSettingsSchema = z.object({
+   fire: ZodFireSettingsSchema.optional(),
+   // Server-owned, oldest first: written by the PATCH that changes `fire`.
+   fireHistory: z.array(ZodFireSettingsSnapshotSchema).max(FIRE_HISTORY_MAX_ENTRIES).optional(),
++  debtPlan: ZodDebtPlanSettingsSchema.optional(),
+   payday: ZodPaydaySchema.optional(),
+   unrealizedLossAlerts: ZodUnrealizedLossAlertsSchema.optional(),
+   review: ZodReviewSettingsSchema.optional(),
+@@ -711,6 +728,7 @@ export const ZodSettingsPatchSchema = z.object({
+   currencyDisplay: z.enum(CURRENCY_DISPLAY_PREFERENCES).optional(),
+   colorTheme: ZodColorThemeSchema.extend({ custom: ZodCustomColorThemeSchema.partial().optional() }).optional(),
+   fire: ZodFireSettingsSchema.optional(),
++  debtPlan: ZodDebtPlanSettingsSchema.optional(),
+   payday: ZodPaydaySchema.optional(),
+   unrealizedLossAlerts: ZodUnrealizedLossAlertsSchema.optional(),
+   review: ZodReviewSettingsSchema.optional(),
+@@ -753,6 +771,11 @@ export type NotificationPreferencesSchemaIsInSync = Expect<
+   Equals<z.infer<typeof ZodNotificationPreferencesSchema>, NotificationPreferences>
+ >;
+ 
++/** @public exported only so the assertion isn't flagged as unused. */
++export type DebtPlanSettingsSchemaIsInSync = Expect<
++  Equals<z.infer<typeof ZodDebtPlanSettingsSchema>, DebtPlanSettings>
++>;
++
+ /** @public exported only so the assertion isn't flagged as unused. */
+ export type FireSettingsSchemaIsInSync = Expect<Equals<z.infer<typeof ZodFireSettingsSchema>, FireSettings>>;
+ 
+diff --git a/packages/backend/src/routes/credit-cards.route.ts b/packages/backend/src/routes/credit-cards.route.ts
+new file mode 100644
+index 0000000..476c9d5
+--- /dev/null
++++ b/packages/backend/src/routes/credit-cards.route.ts
+@@ -0,0 +1,14 @@
++import getCreditCards from '@controllers/credit-cards/get-credit-cards';
++import upsertCreditCard from '@controllers/credit-cards/upsert-credit-card';
++import { authenticateSession } from '@middlewares/better-auth';
++import { checkBaseCurrencyLock } from '@middlewares/check-base-currency-lock';
++import { Router } from 'express';
++
++const router = Router({});
++
++router.use(authenticateSession);
++
++router.get('/', getCreditCards);
++router.put('/:accountId', checkBaseCurrencyLock, upsertCreditCard);
++
++export default router;
+diff --git a/packages/backend/src/routes/debt-plan.route.ts b/packages/backend/src/routes/debt-plan.route.ts
+new file mode 100644
+index 0000000..2692a99
+--- /dev/null
++++ b/packages/backend/src/routes/debt-plan.route.ts
+@@ -0,0 +1,9 @@
++import getDebtPlanInputs from '@controllers/debt-plan/get-debt-plan-inputs';
++import { authenticateSession } from '@middlewares/better-auth';
++import { Router } from 'express';
++
++const router = Router({});
++
++router.get('/', authenticateSession, getDebtPlanInputs);
++
++export default router;
+diff --git a/packages/backend/src/services/backup/registry.ts b/packages/backend/src/services/backup/registry.ts
+index 85ce23f..cb9631c 100644
+--- a/packages/backend/src/services/backup/registry.ts
++++ b/packages/backend/src/services/backup/registry.ts
+@@ -305,6 +305,13 @@ const TABLE_DEFS = [
+     scope: { strategy: 'userColumn', column: 'userId' },
+     restoreMode: 'insert',
+   },
++  {
++    fileName: 'credit-card-details',
++    model: models.CreditCardDetails,
++    tier: 3,
++    scope: { strategy: 'userColumn', column: 'userId' },
++    restoreMode: 'insert',
++  },
+   {
+     fileName: 'transaction-groups',
+     model: models.TransactionGroups,
+diff --git a/packages/backend/src/services/backup/restore/owned-reference-guard.unit.ts b/packages/backend/src/services/backup/restore/owned-reference-guard.unit.ts
+index a214bd6..91e2607 100644
+--- a/packages/backend/src/services/backup/restore/owned-reference-guard.unit.ts
++++ b/packages/backend/src/services/backup/restore/owned-reference-guard.unit.ts
+@@ -31,6 +31,7 @@ const EXPECTED_GUARDED_COLUMNS: Record<string, string[]> = {
+   holdings: ['portfolioId', 'securityId'],
+   'import-batch-account-effects': ['accountId', 'importBatchId'],
+   'investment-transactions': ['portfolioId', 'securityId'],
++  'credit-card-details': ['accountId'],
+   'loan-details': ['accountId', 'defaultCategoryId', 'securedByAccountId'],
+   'loan-payment-tags': ['loanDetailsId', 'tagId'],
+   'payee-aliases': ['payeeId'],
+diff --git a/packages/backend/src/services/backup/restore/round-to-currency-decimals.ts b/packages/backend/src/services/backup/restore/round-to-currency-decimals.ts
+index 6568699..c2cf8dc 100644
+--- a/packages/backend/src/services/backup/restore/round-to-currency-decimals.ts
++++ b/packages/backend/src/services/backup/restore/round-to-currency-decimals.ts
+@@ -79,6 +79,8 @@ const COLUMN_CURRENCIES: Record<string, CurrencySource> = {
+   'goals.plannedMonthly': { ...OWN, positive: true },
+   'goals.achievedAmount': OWN,
+   'import-batch-account-effects.absorbedAmount': ACCOUNT,
++  'credit-card-details.minPaymentFloor': ACCOUNT,
++  'credit-card-details.statementMinimum': ACCOUNT,
+   'loan-details.originalPrincipal': ACCOUNT,
+   'loan-details.minPayment': ACCOUNT,
+   'loan-details.plannedPayment': ACCOUNT,
+diff --git a/packages/backend/src/services/credit-cards/credit-cards.e2e.ts b/packages/backend/src/services/credit-cards/credit-cards.e2e.ts
+new file mode 100644
+index 0000000..d0078f3
+--- /dev/null
++++ b/packages/backend/src/services/credit-cards/credit-cards.e2e.ts
+@@ -0,0 +1,134 @@
++import { ACCOUNT_CATEGORIES, type RecordId, TRANSACTION_TYPES } from '@bt/shared/types';
++import { generateRandomRecordId } from '@common/lib/record-id-helpers';
++import { describe, expect, it } from '@jest/globals';
++import { ERROR_CODES } from '@js/errors';
++import * as helpers from '@tests/helpers';
++import { subDays } from 'date-fns';
++
++/** Terms whose last statement closed five days ago. */
++const closedFiveDaysAgo = () => {
++  const statementDay = subDays(new Date(), 5).getUTCDate();
++  return helpers.buildCreditCardTerms({ statementDay, dueDay: subDays(new Date(), 6).getUTCDate() });
++};
++
++const addTransaction = ({
++  accountId,
++  amount,
++  transactionType,
++  daysAgo,
++}: {
++  accountId: RecordId;
++  amount: number;
++  transactionType: TRANSACTION_TYPES;
++  daysAgo: number;
++}) =>
++  helpers.createTransaction({
++    payload: helpers.buildTransactionPayload({
++      accountId,
++      amount,
++      transactionType,
++      time: subDays(new Date(), daysAgo).toISOString(),
++    }),
++    raw: true,
++  });
++
++describe('Credit cards', () => {
++  it('lists cards, stores their terms and works out the statement', async () => {
++    expect(await helpers.getCreditCards({ raw: true })).toEqual([]);
++
++    const account = await helpers.createCreditCardAccount({ initialBalance: -1000 });
++    await helpers.createAccount({ raw: true });
++
++    const [withoutTerms, ...others] = await helpers.getCreditCards({ raw: true });
++    expect(others).toEqual([]);
++    expect(withoutTerms).toMatchObject({
++      accountId: account.id,
++      owed: 1000,
++      creditLimit: 5000,
++      utilization: 20,
++      terms: null,
++      statement: null,
++    });
++
++    await addTransaction({
++      accountId: account.id,
++      amount: 200,
++      transactionType: TRANSACTION_TYPES.expense,
++      daysAgo: 10,
++    });
++    await addTransaction({ accountId: account.id, amount: 80, transactionType: TRANSACTION_TYPES.expense, daysAgo: 2 });
++
++    const payload = closedFiveDaysAgo();
++    const saved = await helpers.upsertCreditCard({ accountId: account.id, payload, raw: true });
++    // The purchase after the close is owed now but isn't on the statement.
++    expect(saved).toMatchObject({
++      owed: 1280,
++      terms: payload,
++      statement: {
++        balance: 1200,
++        paidSince: 0,
++        remaining: 1200,
++        minimum: 36,
++        minimumRemaining: 36,
++        isMinimumManual: false,
++        status: 'due',
++      },
++      ref: { owed: 1280, statementRemaining: 1200, minimumRemaining: 36 },
++    });
++
++    await addTransaction({ accountId: account.id, amount: 40, transactionType: TRANSACTION_TYPES.income, daysAgo: 1 });
++    const [minimumPaid] = await helpers.getCreditCards({ raw: true });
++    expect(minimumPaid!.statement).toMatchObject({
++      balance: 1200,
++      paidSince: 40,
++      remaining: 1160,
++      minimumRemaining: 0,
++      status: 'minimum-paid',
++    });
++
++    const typedIn = await helpers.upsertCreditCard({
++      accountId: account.id,
++      payload: { ...payload, statementMinimum: 55.5 },
++      raw: true,
++    });
++    expect(typedIn.statement).toMatchObject({ minimum: 55.5, minimumRemaining: 15.5, isMinimumManual: true });
++
++    // Leaving the field out keeps the typed minimum; null goes back to the calculated one.
++    const kept = await helpers.upsertCreditCard({ accountId: account.id, payload: { ...payload, apr: 25 }, raw: true });
++    expect(kept).toMatchObject({ terms: { apr: 25 }, statement: { isMinimumManual: true } });
++    const cleared = await helpers.upsertCreditCard({
++      accountId: account.id,
++      payload: { ...payload, statementMinimum: null },
++      raw: true,
++    });
++    expect(cleared.statement).toMatchObject({ minimum: 36, isMinimumManual: false });
++
++    await addTransaction({
++      accountId: account.id,
++      amount: 1160,
++      transactionType: TRANSACTION_TYPES.income,
++      daysAgo: 0,
++    });
++    const [paid] = await helpers.getCreditCards({ raw: true });
++    expect(paid).toMatchObject({ owed: 80, statement: { remaining: 0, status: 'paid' } });
++  });
++
++  it('rejects bad terms, other accounts and unknown ones', async () => {
++    const card = await helpers.createCreditCardAccount();
++    const cash = await helpers.createAccount({ raw: true });
++    expect(cash.accountCategory).toBe(ACCOUNT_CATEGORIES.general);
++
++    for (const override of [{ statementDay: 0 }, { dueDay: 32 }, { apr: -1 }, { apr: 100 }, { minPaymentFloor: -5 }]) {
++      const res = await helpers.upsertCreditCard({
++        accountId: card.id,
++        payload: helpers.buildCreditCardTerms(override),
++      });
++      expect(res.statusCode).toBe(ERROR_CODES.ValidationError);
++    }
++
++    for (const accountId of [cash.id, generateRandomRecordId()]) {
++      const res = await helpers.upsertCreditCard({ accountId, payload: helpers.buildCreditCardTerms() });
++      expect(res.statusCode).toBe(ERROR_CODES.NotFoundError);
++    }
++  });
++});
+diff --git a/packages/backend/src/services/credit-cards/get-credit-cards.service.ts b/packages/backend/src/services/credit-cards/get-credit-cards.service.ts
+new file mode 100644
+index 0000000..cd1d4d7
+--- /dev/null
++++ b/packages/backend/src/services/credit-cards/get-credit-cards.service.ts
+@@ -0,0 +1,243 @@
++import { cardMinimum, cardOwed, monthlyInterest, statementDates } from '@bt/shared/debt/card-math';
++import {
++  ACCOUNT_CATEGORIES,
++  ACCOUNT_STATUSES,
++  type CreditCardApiResponse,
++  type CreditCardStatement,
++  type CreditCardStatementStatus,
++  TRANSACTION_TYPES,
++} from '@bt/shared/types';
++import { getCurrencyDecimals } from '@common/lib/currency-precision';
++import { Money, minorUnitsToApiDecimal, moneyToApiDecimal } from '@common/types/money';
++import { toZonedDateString, zonedDayStart } from '@common/utils/date';
++import Accounts from '@models/accounts.model';
++import CreditCardDetails from '@models/credit-card-details.model';
++import { findTransactions } from '@models/transactions-query';
++import { addUtcDays } from '@services/budget-plans/date-ranges';
++import { calculateRefAmount } from '@services/calculate-ref-amount.service';
++import { loadForecastInputs } from '@services/calendar/forecast-inputs';
++import { getUserSettings } from '@services/user-settings/get-user-settings';
++import { Op } from 'sequelize';
++
++const PERCENT = 100;
++
++const statementStatus = ({
++  remaining,
++  minimumRemaining,
++  isPastDue,
++}: {
++  remaining: number;
++  minimumRemaining: number;
++  isPastDue: boolean;
++}): CreditCardStatementStatus => {
++  if (remaining === 0) return 'paid';
++  if (minimumRemaining === 0) return 'minimum-paid';
++  return isPastDue ? 'overdue' : 'due';
++};
++
++/** The card's balance when the statement closed, in minor units at its currency's decimals. */
++const balanceAtClose = async ({
++  account,
++  dayAfterClose,
++  today,
++  timezone,
++}: {
++  account: Accounts;
++  dayAfterClose: string;
++  today: string;
++  timezone: string;
++}): Promise<number> => {
++  const [inputs] = await loadForecastInputs({
++    userId: account.userId,
++    accounts: [account],
++    from: dayAfterClose,
++    to: today,
++    today,
++    timezone,
++  });
++  return inputs!.posted.reduce((balance, { minor }) => balance - minor, inputs!.anchor);
++};
++
++const creditsSince = async ({
++  account,
++  day,
++  timezone,
++}: {
++  account: Accounts;
++  day: string;
++  timezone: string;
++}): Promise<Money> => {
++  const credits = await findTransactions({
++    planned: 'exclude',
++    access: { accountOwner: account.userId },
++    balanceAdjustments: 'exclude',
++    transfers: 'include',
++    completeness: 'all',
++    where: {
++      accountId: account.id,
++      transactionType: TRANSACTION_TYPES.income,
++      time: { [Op.gte]: zonedDayStart({ day, timezone }) },
++    },
++    attributes: ['amount'],
++  });
++  return Money.sum(credits.map(({ amount }) => amount));
++};
++
++const buildCard = async ({
++  account,
++  details,
++  today,
++  timezone,
++  includeCreditLimitInStats,
++}: {
++  account: Accounts;
++  details: CreditCardDetails | undefined;
++  today: string;
++  timezone: string;
++  includeCreditLimitInStats: boolean;
++}): Promise<CreditCardApiResponse> => {
++  const decimals = await getCurrencyDecimals({ userId: account.userId, code: account.currencyCode });
++  const toDecimal = (value: number) => minorUnitsToApiDecimal({ value, decimals });
++  const toRef = async (value: number) =>
++    value === 0
++      ? 0
++      : moneyToApiDecimal(
++          await calculateRefAmount({
++            amount: Money.fromMinorUnits({ value, decimals }),
++            userId: account.userId,
++            definitionOwnerUserId: account.userId,
++            date: new Date(),
++            baseCode: account.currencyCode,
++          }),
++        );
++
++  const creditLimit: number = account.creditLimit.toMinorUnits({ decimals });
++  const owedAt = (balance: number) =>
++    cardOwed({ balance, creditLimit, accountType: account.type, includeCreditLimitInStats });
++  const owed = owedAt(account.currentBalance.toMinorUnits({ decimals }));
++
++  let statement: CreditCardStatement | null = null;
++  let remaining = 0;
++  let minimumRemaining = 0;
++
++  if (details) {
++    const { closingDate, dueDate } = statementDates({
++      statementDay: details.statementDay,
++      dueDay: details.dueDay,
++      today,
++    });
++    const dayAfterClose = addUtcDays({ date: closingDate, days: 1 });
++    const [closingBalance, credits] = await Promise.all([
++      balanceAtClose({ account, dayAfterClose, today, timezone }),
++      creditsSince({ account, day: dayAfterClose, timezone }),
++    ]);
++
++    const balance = owedAt(closingBalance);
++    const paidSince: number = credits.toMinorUnits({ decimals });
++    const isMinimumManual = details.statementMinimum !== null && details.statementMinimumFor === closingDate;
++    const minimum = isMinimumManual
++      ? details.statementMinimum!.toMinorUnits({ decimals })
++      : // The statement balance already holds its interest, so the minimum is capped at the balance.
++        Math.min(
++          balance,
++          cardMinimum({
++            balance,
++            interest: monthlyInterest({ balance, apr: details.apr }),
++            percent: details.minPaymentPercent,
++            floor: details.minPaymentFloor.toMinorUnits({ decimals }),
++            includesInterest: details.minPaymentIncludesInterest,
++          }),
++        );
++
++    remaining = Math.max(0, balance - paidSince);
++    minimumRemaining = Math.min(remaining, Math.max(0, minimum - paidSince));
++    statement = {
++      closingDate,
++      dueDate,
++      balance: toDecimal(balance),
++      paidSince: toDecimal(paidSince),
++      remaining: toDecimal(remaining),
++      minimum: toDecimal(minimum),
++      minimumRemaining: toDecimal(minimumRemaining),
++      isMinimumManual,
++      status: statementStatus({ remaining, minimumRemaining, isPastDue: dueDate < today }),
++    };
++  }
++
++  const [refOwed, refCreditLimit, refStatementRemaining, refMinimumRemaining] = await Promise.all([
++    toRef(owed),
++    toRef(creditLimit),
++    toRef(remaining),
++    toRef(minimumRemaining),
++  ]);
++
++  return {
++    accountId: account.id,
++    currencyCode: account.currencyCode,
++    owed: toDecimal(owed),
++    creditLimit: toDecimal(creditLimit),
++    utilization: creditLimit > 0 ? Math.round((owed / creditLimit) * PERCENT) : null,
++    terms: details
++      ? {
++          statementDay: details.statementDay,
++          dueDay: details.dueDay,
++          apr: details.apr,
++          minPaymentPercent: details.minPaymentPercent,
++          minPaymentFloor: moneyToApiDecimal(details.minPaymentFloor),
++          minPaymentIncludesInterest: details.minPaymentIncludesInterest,
++        }
++      : null,
++    statement,
++    ref: {
++      owed: refOwed,
++      creditLimit: refCreditLimit,
++      statementRemaining: refStatementRemaining,
++      minimumRemaining: refMinimumRemaining,
++    },
++  };
++};
++
++/** The user's own active credit-card accounts, with or without terms, by name. */
++export const getCreditCards = async ({
++  userId,
++  timezone,
++  accountId,
++}: {
++  userId: number;
++  timezone: string;
++  /** Only this card. */
++  accountId?: string;
++}): Promise<CreditCardApiResponse[]> => {
++  const accounts = await Accounts.findAll({
++    where: {
++      userId,
++      accountCategory: ACCOUNT_CATEGORIES.creditCard,
++      status: ACCOUNT_STATUSES.active,
++      ...(accountId && { id: accountId }),
++    },
++    order: [
++      ['name', 'ASC'],
++      ['id', 'ASC'],
++    ],
++  });
++  if (!accounts.length) return [];
++
++  const [details, { includeCreditLimitInStats }] = await Promise.all([
++    CreditCardDetails.findAll({ where: { userId, accountId: { [Op.in]: accounts.map(({ id }) => id) } } }),
++    getUserSettings({ userId }),
++  ]);
++  const detailsByAccount = new Map(details.map((row) => [row.accountId, row]));
++  const today = toZonedDateString({ date: new Date(), timezone });
++
++  return Promise.all(
++    accounts.map((account) =>
++      buildCard({
++        account,
++        details: detailsByAccount.get(account.id),
++        today,
++        timezone,
++        includeCreditLimitInStats: !!includeCreditLimitInStats,
++      }),
++    ),
++  );
++};
+diff --git a/packages/backend/src/services/credit-cards/upsert-credit-card.service.ts b/packages/backend/src/services/credit-cards/upsert-credit-card.service.ts
+new file mode 100644
+index 0000000..efd9404
+--- /dev/null
++++ b/packages/backend/src/services/credit-cards/upsert-credit-card.service.ts
+@@ -0,0 +1,68 @@
++import { statementDates } from '@bt/shared/debt/card-math';
++import { ACCOUNT_CATEGORIES, ACCOUNT_STATUSES, type UpsertCreditCardPayload } from '@bt/shared/types';
++import { roundMoneyValues } from '@common/lib/currency-precision';
++import { Money } from '@common/types/money';
++import { toZonedDateString } from '@common/utils/date';
++import { findOrThrowNotFound } from '@common/utils/find-or-throw-not-found';
++import { t } from '@i18n/index';
++import Accounts from '@models/accounts.model';
++import CreditCardDetails from '@models/credit-card-details.model';
++import { withTransaction } from '@services/common/with-transaction';
++
++interface UpsertCreditCardParams extends UpsertCreditCardPayload {
++  userId: number;
++  accountId: string;
++  timezone: string;
++}
++
++const upsertCreditCardImpl = async ({
++  userId,
++  accountId,
++  timezone,
++  statementMinimum,
++  minPaymentFloor,
++  ...terms
++}: UpsertCreditCardParams): Promise<void> => {
++  // The lock serializes two first saves of the same card.
++  const account = await findOrThrowNotFound({
++    query: Accounts.findOne({
++      where: {
++        id: accountId,
++        userId,
++        accountCategory: ACCOUNT_CATEGORIES.creditCard,
++        status: ACCOUNT_STATUSES.active,
++      },
++      lock: true,
++    }),
++    message: t({ key: 'accounts.accountNotFound' }),
++  });
++
++  const money = await roundMoneyValues({
++    values: {
++      minPaymentFloor: Money.fromDecimal(minPaymentFloor),
++      statementMinimum: typeof statementMinimum === 'number' ? Money.fromDecimal(statementMinimum) : statementMinimum,
++    },
++    userId,
++    currencyCode: account.currencyCode,
++    mode: 'half-up',
++  });
++
++  const { closingDate } = statementDates({
++    ...terms,
++    today: toZonedDateString({ date: new Date(), timezone }),
++  });
++  const values = {
++    ...terms,
++    minPaymentFloor: money.minPaymentFloor,
++    ...(money.statementMinimum !== undefined && {
++      statementMinimum: money.statementMinimum,
++      statementMinimumFor: money.statementMinimum === null ? null : closingDate,
++    }),
++  };
++
++  const existing = await CreditCardDetails.findOne({ where: { accountId, userId } });
++  if (existing) await existing.update(values);
++  else await CreditCardDetails.create({ ...values, accountId, userId });
++};
++
++export const upsertCreditCard = withTransaction(upsertCreditCardImpl);
+diff --git a/packages/backend/src/services/credit-cards/zod-schemas.ts b/packages/backend/src/services/credit-cards/zod-schemas.ts
+new file mode 100644
+index 0000000..89807e0
+--- /dev/null
++++ b/packages/backend/src/services/credit-cards/zod-schemas.ts
+@@ -0,0 +1,18 @@
++import { CREDIT_CARD_LIMITS } from '@bt/shared/types';
++import { boundedDecimalAmount } from '@common/lib/zod/custom-types';
++import { z } from 'zod';
++
++const dayOfMonth = () => z.number().int().min(1).max(31);
++
++export const upsertCreditCardBodySchema = z.object({
++  statementDay: dayOfMonth(),
++  dueDay: dayOfMonth(),
++  apr: z.number().min(CREDIT_CARD_LIMITS.apr.min).max(CREDIT_CARD_LIMITS.apr.max),
++  minPaymentPercent: z
++    .number()
++    .min(CREDIT_CARD_LIMITS.minPaymentPercent.min)
++    .max(CREDIT_CARD_LIMITS.minPaymentPercent.max),
++  minPaymentFloor: boundedDecimalAmount(),
++  minPaymentIncludesInterest: z.boolean(),
++  statementMinimum: boundedDecimalAmount().nullable().optional(),
++});
+diff --git a/packages/backend/src/services/debt-plan/debt-plan.e2e.ts b/packages/backend/src/services/debt-plan/debt-plan.e2e.ts
+new file mode 100644
+index 0000000..0c5c5a4
+--- /dev/null
++++ b/packages/backend/src/services/debt-plan/debt-plan.e2e.ts
+@@ -0,0 +1,126 @@
++import { type RecordId, SUBSCRIPTION_FREQUENCIES, TRANSACTION_TYPES } from '@bt/shared/types';
++import { describe, expect, it } from '@jest/globals';
++import * as helpers from '@tests/helpers';
++import { format, startOfMonth, subDays, subMonths } from 'date-fns';
++
++const addTransaction = ({
++  accountId,
++  amount,
++  transactionType,
++  monthsAgo,
++}: {
++  accountId: RecordId;
++  amount: number;
++  transactionType: TRANSACTION_TYPES;
++  monthsAgo: number;
++}) =>
++  helpers.createTransaction({
++    payload: helpers.buildTransactionPayload({
++      accountId,
++      amount,
++      transactionType,
++      time: subDays(startOfMonth(subMonths(new Date(), monthsAgo - 1)), 10).toISOString(),
++    }),
++    raw: true,
++  });
++
++const patch = (debtPlan: object) =>
++  helpers.makeRequest<{ debtPlan: object }, true>({
++    method: 'patch',
++    url: '/user/settings',
++    payload: { debtPlan },
++    raw: true,
++  });
++
++describe('GET /debt-plan', () => {
++  it('collects debts and the expected cash flow', async () => {
++    expect(await helpers.getDebtPlanInputs({ raw: true })).toMatchObject({
++      debts: [],
++      incomplete: [],
++      cashFlow: { monthlyIncome: 0, incomeSource: 'average', monthlyBills: 0, everydaySpending: 0, monthsAveraged: 0 },
++    });
++
++    const cash = await helpers.createAccount({ raw: true });
++    const card = await helpers.createCreditCardAccount({ initialBalance: -1000 });
++    const bareCard = await helpers.createCreditCardAccount({ name: 'No terms', initialBalance: -300 });
++    // Nothing owed, so it is no debt.
++    await helpers.createCreditCardAccount({ name: 'Paid', initialBalance: 0 });
++    await helpers.upsertCreditCard({
++      accountId: card.id,
++      payload: helpers.buildCreditCardTerms({ statementMinimum: 45 }),
++      raw: true,
++    });
++    const loan = await helpers.createLoan({
++      payload: helpers.buildCreateLoanPayload({
++        currencyCode: global.BASE_CURRENCY.code,
++        minPayment: 200,
++        plannedPayment: 250,
++      }),
++      raw: true,
++    });
++
++    // Two months of history: the averages divide by two, not by the whole lookback.
++    for (const monthsAgo of [1, 2]) {
++      await addTransaction({
++        accountId: cash.id,
++        amount: 3000,
++        transactionType: TRANSACTION_TYPES.income,
++        monthsAgo,
++      });
++      await addTransaction({
++        accountId: cash.id,
++        amount: 1500,
++        transactionType: TRANSACTION_TYPES.expense,
++        monthsAgo,
++      });
++    }
++    await helpers.createSubscription({
++      name: 'Rent',
++      expectedAmount: 900,
++      expectedCurrencyCode: global.BASE_CURRENCY.code,
++      frequency: SUBSCRIPTION_FREQUENCIES.monthly,
++      startDate: format(new Date(), 'yyyy-MM-dd'),
++      raw: true,
++    });
++
++    const inputs = await helpers.getDebtPlanInputs({ raw: true });
++
++    expect(inputs.debts).toHaveLength(2);
++    expect(inputs.debts).toEqual(
++      expect.arrayContaining([
++        expect.objectContaining({
++          accountId: card.id,
++          kind: 'card',
++          balance: 1000,
++          apr: 20,
++          creditLimit: 5000,
++          minimum: { type: 'card', percent: 3, floor: 10, includesInterest: false, firstMonth: 45 },
++        }),
++        expect.objectContaining({
++          accountId: loan.id,
++          kind: 'loan',
++          minimum: { type: 'fixed', amount: 200 },
++          plannedPayment: 250,
++        }),
++      ]),
++    );
++    expect(inputs.incomplete).toEqual([{ accountId: bareCard.id, kind: 'card', balance: 300 }]);
++    expect(inputs.cashFlow).toEqual({
++      monthlyIncome: 3000,
++      incomeSource: 'average',
++      monthlyBills: 900,
++      everydaySpending: 600,
++      monthsAveraged: 2,
++    });
++  });
++
++  it('stores the plan settings without losing the ones already saved', async () => {
++    await patch({ strategy: 'snowball', everydaySpending: 700 });
++    expect((await patch({ extraPayment: 120 })).debtPlan).toEqual({
++      strategy: 'snowball',
++      everydaySpending: 700,
++      extraPayment: 120,
++    });
++    expect((await patch({ everydaySpending: null })).debtPlan).toMatchObject({ everydaySpending: null });
++  });
++});
+diff --git a/packages/backend/src/services/debt-plan/get-debt-plan-inputs.service.ts b/packages/backend/src/services/debt-plan/get-debt-plan-inputs.service.ts
+new file mode 100644
+index 0000000..ea28956
+--- /dev/null
++++ b/packages/backend/src/services/debt-plan/get-debt-plan-inputs.service.ts
+@@ -0,0 +1,181 @@
++import {
++  ACCOUNT_STATUSES,
++  type DebtMinimumRule,
++  type DebtPlanInputs,
++  DEFAULT_INCOME_LOOKBACK_MONTHS,
++  type PlanDebt,
++  TRANSACTION_TRANSFER_NATURE,
++  TRANSACTION_TYPES,
++} from '@bt/shared/types';
++import { getBaseCurrencyPrecision } from '@common/lib/currency-precision';
++import { Money, moneyToApiDecimal } from '@common/types/money';
++import { toZonedDateString } from '@common/utils/date';
++import { calculateRefAmount } from '@services/calculate-ref-amount.service';
++import { getCreditCards } from '@services/credit-cards/get-credit-cards.service';
++import { getLoans } from '@services/loans/get-loans.service';
++import { statsTransactions } from '@services/stats/stats-transactions';
++import { getSubscriptionsSummary } from '@services/subscriptions/get-subscriptions-summary';
++import { Op } from 'sequelize';
++
++const MONTHS_PER_YEAR = 12;
++
++const monthIndex = ({ day }: { day: string }) => {
++  const [year, month] = day.split('-').map(Number) as [number, number];
++  return year * MONTHS_PER_YEAR + month - 1;
++};
++
++const monthStart = ({ index }: { index: number }) =>
++  `${Math.floor(index / MONTHS_PER_YEAR)}-${String((index % MONTHS_PER_YEAR) + 1).padStart(2, '0')}-01`;
++
++/**
++ * Average income and spending over the last full months, linked refunds netted off. The average
++ * starts at the first month with a transaction, so a short history doesn't dilute it.
++ */
++const getMonthlyAverages = async ({ userId, timezone }: { userId: number; timezone: string }) => {
++  const currentMonth = monthIndex({ day: toZonedDateString({ date: new Date(), timezone }) });
++  const { rows } = await statsTransactions({
++    access: { creator: userId },
++    planned: 'exclude',
++    refunds: 'ignore',
++    loanPrincipal: 'gross',
++    window: {
++      from: monthStart({ index: currentMonth - DEFAULT_INCOME_LOOKBACK_MONTHS }),
++      to: monthStart({ index: currentMonth }),
++      timezone,
++    },
++    // Loan payments are counted as minimum payments instead.
++    where: { transferNature: { [Op.ne]: TRANSACTION_TRANSFER_NATURE.transfer_to_loan } },
++    attributes: ['refAmount', 'transactionType', 'refundLinked', 'time'],
++  });
++
++  let income = Money.zero();
++  let spending = Money.zero();
++  let firstMonth = currentMonth;
++  for (const { refAmount, transactionType, refundLinked, time } of rows) {
++    const month = monthIndex({ day: toZonedDateString({ date: time, timezone }) });
++    // The window's last day belongs to the running month.
++    if (month >= currentMonth) continue;
++    firstMonth = Math.min(firstMonth, month);
++    const isIncome = transactionType === TRANSACTION_TYPES.income;
++    if (!isIncome) spending = spending.add(refAmount);
++    else if (refundLinked) spending = spending.subtract(refAmount);
++    else income = income.add(refAmount);
++  }
++
++  const months = currentMonth - firstMonth;
++  if (months === 0) return { income, spending, months };
++  return { income: income.divide(months), spending: spending.divide(months), months };
++};
++
++const atLeastZero = (money: Money) => (money.isNegative() ? Money.zero() : money);
++
++/** The user's debts and expected monthly cash flow, in the base currency, for the payoff plan. */
++export const getDebtPlanInputs = async ({
++  userId,
++  timezone,
++}: {
++  userId: number;
++  timezone: string;
++}): Promise<DebtPlanInputs> => {
++  const [{ code, decimals }, cards, loans, summary, averages] = await Promise.all([
++    getBaseCurrencyPrecision({ userId }),
++    getCreditCards({ userId, timezone }),
++    getLoans({ userId }),
++    getSubscriptionsSummary({ userId, timezone }),
++    getMonthlyAverages({ userId, timezone }),
++  ]);
++
++  const toBase = async ({ amount, currencyCode }: { amount: Money; currencyCode: string }) =>
++    amount.isZero()
++      ? 0
++      : moneyToApiDecimal(
++          await calculateRefAmount({
++            amount,
++            userId,
++            definitionOwnerUserId: userId,
++            date: new Date(),
++            baseCode: currencyCode,
++          }),
++        );
++
++  const debts: PlanDebt[] = [];
++  const incomplete: DebtPlanInputs['incomplete'] = [];
++
++  for (const { accountId, currencyCode, terms, statement, ref } of cards) {
++    if (ref.owed === 0) continue;
++    if (!terms || !statement) {
++      incomplete.push({ accountId, kind: 'card', balance: ref.owed });
++      continue;
++    }
++    debts.push({
++      accountId,
++      kind: 'card',
++      loanType: null,
++      balance: ref.owed,
++      apr: terms.apr,
++      creditLimit: ref.creditLimit,
++      minimum: {
++        type: 'card',
++        percent: terms.minPaymentPercent,
++        floor: await toBase({ amount: Money.fromDecimal(terms.minPaymentFloor), currencyCode }),
++        includesInterest: terms.minPaymentIncludesInterest,
++        firstMonth: statement.isMinimumManual
++          ? await toBase({ amount: Money.fromDecimal(statement.minimum), currencyCode })
++          : null,
++      },
++      plannedPayment: null,
++    });
++  }
++
++  for (const { account, accountId, minPayment, plannedPayment, fixedPrincipal, interestRate, loanType } of loans) {
++    const owed = account.currentBalance.negate();
++    if (account.status !== ACCOUNT_STATUSES.active || !owed.isPositive()) continue;
++    const { currencyCode } = account;
++    const balance = await toBase({ amount: owed, currencyCode });
++    const planned = plannedPayment?.isPositive() ? await toBase({ amount: plannedPayment, currencyCode }) : null;
++
++    let minimum: DebtMinimumRule | null = null;
++    if (fixedPrincipal?.isPositive()) {
++      minimum = { type: 'fixedPrincipal', principal: await toBase({ amount: fixedPrincipal, currencyCode }) };
++    } else if (minPayment?.isPositive()) {
++      minimum = { type: 'fixed', amount: await toBase({ amount: minPayment, currencyCode }) };
++    } else if (planned !== null) {
++      minimum = { type: 'fixed', amount: planned };
++    }
++
++    if (!minimum) {
++      incomplete.push({ accountId, kind: 'loan', balance });
++      continue;
++    }
++    debts.push({
++      accountId,
++      kind: 'loan',
++      loanType,
++      balance,
++      apr: interestRate,
++      creditLimit: 0,
++      minimum,
++      plannedPayment: planned,
++    });
++  }
++
++  const bills = Money.fromDecimal(summary.estimatedMonthlyCost);
++  const hasRecurringIncome = summary.expectedMonthlyIncome > 0;
++
++  return {
++    currencyCode: code,
++    decimals,
++    debts,
++    incomplete,
++    cashFlow: {
++      monthlyIncome: hasRecurringIncome
++        ? summary.expectedMonthlyIncome
++        : moneyToApiDecimal(averages.income.round(decimals)),
++      incomeSource: hasRecurringIncome ? 'recurring' : 'average',
++      monthlyBills: summary.estimatedMonthlyCost,
++      // Past bills are in the average too, so what's left of it is everything else.
++      everydaySpending: moneyToApiDecimal(atLeastZero(averages.spending.subtract(bills)).round(decimals)),
++      monthsAveraged: averages.months,
++    },
++  };
++};
+diff --git a/packages/backend/src/services/debt-plan/payoff-plan.unit.ts b/packages/backend/src/services/debt-plan/payoff-plan.unit.ts
+new file mode 100644
+index 0000000..c3490c3
+--- /dev/null
++++ b/packages/backend/src/services/debt-plan/payoff-plan.unit.ts
+@@ -0,0 +1,185 @@
++import { cardMinimum, cardOwed, statementDates } from '@bt/shared/debt/card-math';
++import { MAX_PLAN_MONTHS, buildPayoffPlan, orderDebts } from '@bt/shared/debt/payoff-plan';
++import { ACCOUNT_TYPES, type DebtStrategy, type PlanDebt, type RecordId } from '@bt/shared/types';
++import { describe, expect, it } from '@jest/globals';
++
++const debt = ({ id, ...rest }: { id: string } & Partial<PlanDebt>): PlanDebt => ({
++  accountId: id as RecordId,
++  kind: 'card',
++  loanType: null,
++  balance: 1000,
++  apr: 0,
++  creditLimit: 0,
++  minimum: { type: 'fixed', amount: 100 },
++  plannedPayment: null,
++  ...rest,
++});
++
++const ids = (debts: PlanDebt[]) => debts.map(({ accountId }) => accountId);
++
++const total = ({ minimum, extra }: { minimum: number; extra: number }) => minimum + extra;
++
++describe('orderDebts', () => {
++  const debts = [
++    debt({ id: 'big', balance: 5000, apr: 10, creditLimit: 6000 }),
++    debt({ id: 'pricey', balance: 2000, apr: 25, creditLimit: 10_000 }),
++    debt({ id: 'small', balance: 300, apr: 15, creditLimit: 1000 }),
++  ];
++
++  it.each<[DebtStrategy, string[]]>([
++    ['avalanche', ['pricey', 'small', 'big']],
++    ['snowball', ['small', 'pricey', 'big']],
++    ['utilization', ['big', 'small', 'pricey']],
++  ])('%s', (strategy, expected) => {
++    expect(ids(orderDebts({ debts, strategy }))).toEqual(expected);
++  });
++
++  it('custom puts debts missing from the order last', () => {
++    expect(ids(orderDebts({ debts, strategy: 'custom', customOrder: ['big'] }))).toEqual(['big', 'pricey', 'small']);
++  });
++});
++
++describe('buildPayoffPlan', () => {
++  it('rolls a paid-off debt into the next one and spills the rest over in the same month', () => {
++    const plan = buildPayoffPlan({
++      debts: [debt({ id: 'a', balance: 250 }), debt({ id: 'b', balance: 1000 })],
++      extraPayment: 100,
++      decimals: 2,
++    });
++
++    // 300 a month: 200 + 100, then 50 on `a` and 250 on `b`.
++    expect(plan.months[0]!.map(({ minimum, extra }) => [minimum, extra])).toEqual([
++      [100, 100],
++      [100, 0],
++    ]);
++    expect(plan.months[1]!.map(({ minimum, extra }) => [minimum, extra])).toEqual([
++      [50, 0],
++      [100, 150],
++    ]);
++    expect(plan.payoffMonth).toEqual({ a: 2, b: 5 });
++    expect(plan.monthsToPayoff).toBe(5);
++    expect(plan.totalInterest).toBe(0);
++  });
++
++  it('charges interest monthly and pays exactly balance plus interest in total', () => {
++    const plan = buildPayoffPlan({ debts: [debt({ id: 'a', apr: 12 })], extraPayment: 0, decimals: 2 });
++
++    expect(plan.months[0]![0]).toMatchObject({ interest: 10, balance: 910 });
++    const paid = plan.months.flat().reduce((sum, { minimum, extra }) => sum + minimum + extra, 0);
++    expect(paid).toBeCloseTo(1000 + plan.totalInterest, 2);
++    expect(plan.months.at(-1)![0]!.balance).toBe(0);
++  });
++
++  it('avalanche never costs more interest than snowball', () => {
++    const debts = [debt({ id: 'a', balance: 4000, apr: 24 }), debt({ id: 'b', balance: 900, apr: 6 })];
++    const interest = (strategy: 'avalanche' | 'snowball') =>
++      buildPayoffPlan({ debts: orderDebts({ debts, strategy }), extraPayment: 200, decimals: 2 }).totalInterest;
++
++    expect(interest('avalanche')).toBeLessThan(interest('snowball'));
++  });
++
++  it('keeps the monthly total level while a card minimum shrinks', () => {
++    const card = debt({
++      id: 'a',
++      balance: 5000,
++      apr: 20,
++      minimum: { type: 'card', percent: 3, floor: 10, includesInterest: false, firstMonth: null },
++    });
++    const plan = buildPayoffPlan({ debts: [card], extraPayment: 50, decimals: 2 });
++    const minimumsOnly = buildPayoffPlan({ debts: [card], extraPayment: 50, rollOver: false, decimals: 2 });
++
++    expect(total(plan.months[0]![0]!)).toBe(200);
++    expect(total(plan.months[10]![0]!)).toBeCloseTo(200, 2);
++    expect(total(minimumsOnly.months[0]![0]!)).toBe(150);
++    expect(total(minimumsOnly.months[10]![0]!)).toBeLessThan(150);
++    expect(minimumsOnly.totalInterest).toBeGreaterThan(plan.totalInterest);
++  });
++
++  it('stops at the horizon when a payment never covers the interest', () => {
++    const plan = buildPayoffPlan({
++      debts: [debt({ id: 'a', balance: 10_000, apr: 24, minimum: { type: 'fixed', amount: 50 } })],
++      extraPayment: 0,
++      decimals: 2,
++    });
++
++    expect(plan.monthsToPayoff).toBeNull();
++    expect(plan.months).toHaveLength(MAX_PLAN_MONTHS);
++    expect(plan.payoffMonth).toEqual({});
++  });
++
++  it('uses the minimum typed from the statement for the first month only', () => {
++    const plan = buildPayoffPlan({
++      debts: [
++        debt({
++          id: 'a',
++          minimum: { type: 'card', percent: 3, floor: 10, includesInterest: false, firstMonth: 45 },
++        }),
++      ],
++      extraPayment: 0,
++      rollOver: false,
++      decimals: 2,
++    });
++
++    expect(plan.months[0]![0]!.minimum).toBe(45);
++    expect(plan.months[1]![0]!.minimum).toBe(28.65);
++  });
++
++  it('has nothing to do without debts', () => {
++    expect(buildPayoffPlan({ debts: [], extraPayment: 100, decimals: 2 })).toEqual({
++      months: [],
++      monthsToPayoff: 0,
++      totalInterest: 0,
++      payoffMonth: {},
++    });
++  });
++});
++
++describe('cardMinimum', () => {
++  const rule = { percent: 3, floor: 1000, includesInterest: false };
++
++  it.each([
++    ['the percent above the floor', { balance: 100_000, interest: 1500, ...rule }, 3000],
++    ['the floor on a small balance', { balance: 10_000, interest: 150, ...rule }, 1000],
++    [
++      'the floor plus interest',
++      { balance: 100_000, interest: 1500, ...rule, percent: 0, includesInterest: true },
++      2500,
++    ],
++    ['never more than what is owed', { balance: 500, interest: 0, ...rule }, 500],
++    ['nothing on an empty card', { balance: 0, interest: 0, ...rule }, 0],
++  ])('%s', (_name, input, expected) => {
++    expect(cardMinimum(input)).toBe(expected);
++  });
++});
++
++describe('cardOwed', () => {
++  const card = { creditLimit: 1000, includeCreditLimitInStats: false };
++
++  it.each([
++    ['manual, negative balance', { ...card, balance: -200, accountType: ACCOUNT_TYPES.system }, 200],
++    ['manual, overpaid', { ...card, balance: 50, accountType: ACCOUNT_TYPES.system }, 0],
++    [
++      'manual, available credit',
++      { ...card, balance: 800, accountType: ACCOUNT_TYPES.system, includeCreditLimitInStats: true },
++      200,
++    ],
++    ['bank, debt style', { ...card, balance: -200, accountType: ACCOUNT_TYPES.simplefin }, 200],
++    ['bank, limit included', { ...card, balance: 800, accountType: ACCOUNT_TYPES.plaid }, 200],
++  ])('%s', (_name, input, expected) => {
++    expect(cardOwed(input)).toBe(expected);
++  });
++});
++
++describe('statementDates', () => {
++  it.each([
++    ['due in the same month', 5, 26, '2026-06-20', '2026-06-05', '2026-06-26'],
++    ['due in the next month', 20, 15, '2026-06-25', '2026-06-20', '2026-07-15'],
++    ['before this month closes', 20, 15, '2026-06-10', '2026-05-20', '2026-06-15'],
++    ['closing day itself still belongs to the open statement', 20, 15, '2026-06-20', '2026-05-20', '2026-06-15'],
++    ['short month', 31, 25, '2026-03-10', '2026-02-28', '2026-03-25'],
++    ['across a year', 28, 20, '2026-01-10', '2025-12-28', '2026-01-20'],
++    ['two months back across a year', 28, 20, '2026-01-28', '2025-12-28', '2026-01-20'],
++  ])('%s', (_name, statementDay, dueDay, today, closingDate, dueDate) => {
++    expect(statementDates({ statementDay, dueDay, today })).toEqual({ closingDate, dueDate });
++  });
++});
+diff --git a/packages/backend/src/setup-routes.ts b/packages/backend/src/setup-routes.ts
+index 9d594bd..ec08d03 100644
+--- a/packages/backend/src/setup-routes.ts
++++ b/packages/backend/src/setup-routes.ts
+@@ -22,7 +22,9 @@ import budgetPlansRoutes from './routes/budget-plans.route';
+ import calendarRoutes from './routes/calendar.route';
+ import categoriesRoutes from './routes/categories.route';
+ import clientLogsRoutes from './routes/client-logs.route';
++import creditCardsRoutes from './routes/credit-cards.route';
+ import modelsCurrenciesRoutes from './routes/currencies.route';
++import debtPlanRoutes from './routes/debt-plan.route';
+ import demoRoutes from './routes/demo.route';
+ import exchangeRatesRoutes from './routes/exchange-rates';
+ import githubRoutes from './routes/github.route';
+@@ -209,6 +211,8 @@ export function setupRoutes(app: Express) {
+   app.use(`${API_PREFIX}/brand-logos`, brandLogosRoutes);
+   app.use(`${API_PREFIX}/vehicles`, vehiclesRoutes);
+   app.use(`${API_PREFIX}/loans`, loansRoutes);
++  app.use(`${API_PREFIX}/credit-cards`, creditCardsRoutes);
++  app.use(`${API_PREFIX}/debt-plan`, debtPlanRoutes);
+   app.use(`${API_PREFIX}/share`, shareRoutes);
+   app.use(`${API_PREFIX}/investments`, investmentsRoutes);
+   app.use(`${API_PREFIX}/venture`, ventureRoutes);
+diff --git a/packages/backend/src/tests/helpers/credit-cards.ts b/packages/backend/src/tests/helpers/credit-cards.ts
+new file mode 100644
+index 0000000..9c67ecb
+--- /dev/null
++++ b/packages/backend/src/tests/helpers/credit-cards.ts
+@@ -0,0 +1,46 @@
++import {
++  ACCOUNT_CATEGORIES,
++  type CreditCardApiResponse,
++  type DebtPlanInputs,
++  type UpsertCreditCardPayload,
++} from '@bt/shared/types';
++
++import { buildAccountPayload, createAccount } from './account';
++import { makeRequest } from './common';
++
++export const buildCreditCardTerms = (overrides: Partial<UpsertCreditCardPayload> = {}): UpsertCreditCardPayload => ({
++  statementDay: 5,
++  dueDay: 26,
++  apr: 20,
++  minPaymentPercent: 3,
++  minPaymentFloor: 10,
++  minPaymentIncludesInterest: false,
++  ...overrides,
++});
++
++export const createCreditCardAccount = (overrides: Parameters<typeof buildAccountPayload>[0] = {}) =>
++  createAccount({
++    payload: buildAccountPayload({
++      name: 'Card',
++      accountCategory: ACCOUNT_CATEGORIES.creditCard,
++      creditLimit: 5000,
++      ...overrides,
++    }),
++    raw: true,
++  });
++
++export const getCreditCards = <R extends boolean | undefined = undefined>({ raw }: { raw?: R } = {}) =>
++  makeRequest<CreditCardApiResponse[], R>({ method: 'get', url: '/credit-cards', raw });
++
++export const upsertCreditCard = <R extends boolean | undefined = undefined>({
++  accountId,
++  payload,
++  raw,
++}: {
++  accountId: string;
++  payload: object;
++  raw?: R;
++}) => makeRequest<CreditCardApiResponse, R>({ method: 'put', url: `/credit-cards/${accountId}`, payload, raw });
++
++export const getDebtPlanInputs = <R extends boolean | undefined = undefined>({ raw }: { raw?: R } = {}) =>
++  makeRequest<DebtPlanInputs, R>({ method: 'get', url: '/debt-plan', raw });
+diff --git a/packages/backend/src/tests/helpers/index.ts b/packages/backend/src/tests/helpers/index.ts
+index c6cc3cc..80fad9e 100644
+--- a/packages/backend/src/tests/helpers/index.ts
++++ b/packages/backend/src/tests/helpers/index.ts
+@@ -37,6 +37,7 @@ export * from './payees';
+ export * from './brand-logos';
+ export * from './vehicles';
+ export * from './loans';
++export * from './credit-cards';
+ export * from './share';
+ export * from './investments/securities';
+ export * from './investments/prices';
+diff --git a/packages/docs/src/content/docs/accounts/create-an-account.mdx b/packages/docs/src/content/docs/accounts/create-an-account.mdx
+index c0ed4d0..103edb4 100644
+--- a/packages/docs/src/content/docs/accounts/create-an-account.mdx
++++ b/packages/docs/src/content/docs/accounts/create-an-account.mdx
+@@ -87,7 +87,7 @@ The category describes what kind of account this is. The categories are shown in
+ 
+ **Asset** is different from the others. It's for real estate and valuables: instead of an initial balance you enter the **Current value** and an **As of** date, and the account holds no transactions: income and expenses about it, such as rent or repairs, are linked to it instead. See [tracking real estate and valuables](/accounts/real-estate-and-valuables/).
+ 
+-For every other category, the category mostly sets the icon and the label shown in your account lists. It doesn't change the balance or which transactions count. For example, choosing **Credit card** doesn't turn on any credit features, and choosing **Investment** doesn't create an investment portfolio. One exception: the [Net worth history](/stats/analytics-reports/#net-worth-history) report sorts debts by type, so a negative balance on a **Credit card** account counts as a **Credit card** liability, while on most other accounts it counts as **Overdraft**. You can [change the category](/accounts/manage-accounts/#change-the-category) at any time.
++For every other category, the category mostly sets the icon and the label shown in your account lists. It doesn't change the balance or which transactions count. For example, choosing **Investment** doesn't create an investment portfolio. Two exceptions: a **Credit card** account also appears on the [Credit cards](/accounts/credit-cards-and-debt-payoff/) page, and the [Net worth history](/stats/analytics-reports/#net-worth-history) report sorts debts by type, so a negative balance on a **Credit card** account counts as a **Credit card** liability, while on most other accounts it counts as **Overdraft**. You can [change the category](/accounts/manage-accounts/#change-the-category) at any time.
+ 
+ For savings, GICs and investment accounts your bank manages, see [savings and investment accounts](/accounts/savings-and-investment-accounts/) for how to record interest, dividends and changes in value.
+ 
+diff --git a/packages/docs/src/content/docs/accounts/credit-cards-and-debt-payoff.mdx b/packages/docs/src/content/docs/accounts/credit-cards-and-debt-payoff.mdx
+new file mode 100644
+index 0000000..99f4626
+--- /dev/null
++++ b/packages/docs/src/content/docs/accounts/credit-cards-and-debt-payoff.mdx
+@@ -0,0 +1,56 @@
++---
++title: Credit cards and debt payoff
++description: Track credit card statements, minimum payments and due dates in MoneyMatter, and plan how to pay off your debts with extra cash.
++sidebar:
++  order: 8
++---
++
++import { Aside, Steps } from '@astrojs/starlight/components';
++
++## Credit cards
++
++**Accounts** → **Credit cards** lists every active account in the **Credit card** category that you own.
++
++<Steps>
++
++1. Click **Add card**, or change an existing account's category to **Credit card**.
++2. Click **Add card details** next to the card.
++3. Enter the statement closing day, the payment due day, the APR and how the minimum payment is worked out.
++
++</Steps>
++
++- **Statement left** is the card's balance on the last closing day, minus payments and other credits since then.
++- **Minimum left** is the larger of a percent of the statement and a fixed amount, with the month's interest on top if you tick **Plus the month's interest**. If your statement shows a different minimum, type it in. It applies to that statement only.
++- **Past due** means the due date has passed and the payments recorded since the closing day don't cover the minimum.
++
++Record card payments as [transfers](/transfers-and-refunds/how-transfers-work/) from your bank account to the card. They aren't spending, because the purchases already are.
++
++## Debt payoff
++
++**Accounts** → **Debt payoff** works out how much extra you can pay each month and which debt it should go to.
++
++**Extra cash = income − bills − minimum payments − everyday spending**
++
++- **Income** is your active recurring income. Without any, it's your average income over up to 6 full months.
++- **Bills** are your active [recurring payments](/planned/recurring-payments/), without loans.
++- **Everyday spending** is your average spending over the same months, minus bills and loan payments. You can type your own amount.
++- **Put toward debt** is all the extra cash, unless you type another amount.
++
++### Payoff methods
++
++| Method | Extra money goes to |
++| --- | --- |
++| **Avalanche** | The highest interest rate. It usually costs the least interest. |
++| **Snowball** | The smallest balance. |
++| **Credit usage** | The card closest to its limit. |
++| **My order** | The order you set with the arrows in the table. |
++
++When a debt is paid off, its payment moves on to the next one, so the monthly total stays the same.
++
++Mortgages are left out at first. Use the **In plan** switch to add or leave out any debt. One that's left out keeps its regular payment.
++
++<Aside type="note" title="Good to know">
++- The plan only shows what to pay. It doesn't move money or record payments.
++- It assumes you pay new card purchases in full and that interest rates stay the same.
++- Debts in other currencies are converted at today's rate.
++</Aside>
+diff --git a/packages/frontend/src/api/debts.ts b/packages/frontend/src/api/debts.ts
+new file mode 100644
+index 0000000..4893dca
+--- /dev/null
++++ b/packages/frontend/src/api/debts.ts
+@@ -0,0 +1,12 @@
++import { api } from '@/api/_api';
++import type { CreditCardApiResponse, DebtPlanInputs, UpsertCreditCardPayload } from '@bt/shared/types';
++
++export const getCreditCards = async (): Promise<CreditCardApiResponse[]> => api.get('/credit-cards');
++
++export const upsertCreditCard = async ({
++  accountId,
++  ...payload
++}: UpsertCreditCardPayload & { accountId: string }): Promise<CreditCardApiResponse> =>
++  api.put(`/credit-cards/${accountId}`, payload);
++
++export const getDebtPlanInputs = async (): Promise<DebtPlanInputs> => api.get('/debt-plan');
+diff --git a/packages/frontend/src/api/user-settings.ts b/packages/frontend/src/api/user-settings.ts
+index bdac65d..02d7933 100644
+--- a/packages/frontend/src/api/user-settings.ts
++++ b/packages/frontend/src/api/user-settings.ts
+@@ -5,6 +5,7 @@ import type {
+   CategoryOrder,
+   ColorThemeSettings,
+   DashboardDensity,
++  DebtPlanSettings,
+   FireSettings,
+   FireSettingsSnapshot,
+   PAYMENT_TYPES,
+@@ -199,6 +200,7 @@ export interface UserSettingsSchema {
+   colorTheme?: ColorThemeSettings;
+   /** The user's IANA zone: decides which day transactions, reminders and analytics fall on. */
+   timezone?: string;
++  debtPlan?: DebtPlanSettings;
+   fire?: FireSettings;
+   /** Server-written monthly FIRE settings snapshots, read by the pace comparison. */
+   fireHistory?: FireSettingsSnapshot[];
+diff --git a/packages/frontend/src/common/const/vue-query.ts b/packages/frontend/src/common/const/vue-query.ts
+index 2853895..e63aa1f 100644
+--- a/packages/frontend/src/common/const/vue-query.ts
++++ b/packages/frontend/src/common/const/vue-query.ts
+@@ -299,6 +299,10 @@ export const VUE_QUERY_CACHE_KEYS = Object.freeze({
+   // No transactionChange prefix: creating or editing a transaction never changes a template.
+   transactionTemplatesList: ['transaction-templates-list'] as const,
+ 
++  // credit cards and debt payoff
++  creditCardsList: [transactionChange, 'credit-cards-list'] as const,
++  debtPlanInputs: [transactionChange, subscriptionChange, 'debt-plan-inputs'] as const,
++
+   // loans
+   loansList: [transactionChange, 'loans-list'] as const,
+   // append the yyyy-MM-dd day when using
+diff --git a/packages/frontend/src/components/sidebar/nav-items.ts b/packages/frontend/src/components/sidebar/nav-items.ts
+index 55c99bf..8e2bf72 100644
+--- a/packages/frontend/src/components/sidebar/nav-items.ts
++++ b/packages/frontend/src/components/sidebar/nav-items.ts
+@@ -15,7 +15,9 @@ import {
+   RepeatIcon,
+   RocketIcon,
+   TargetIcon,
++  TrendingDownIcon,
+   TrendingUpIcon,
++  WalletCardsIcon,
+   WalletIcon,
+   WrenchIcon,
+   ZapIcon,
+@@ -41,6 +43,8 @@ export const SIDEBAR_NAV_PAGES: Record<SidebarNavPageId, SidebarNavPage> = {
+   dashboard: { routeName: ROUTES_NAMES.home, labelKey: 'navigation.dashboard', icon: LayoutDashboardIcon },
+   accountsList: { routeName: ROUTES_NAMES.accounts, labelKey: 'navigation.accountsList', icon: WalletIcon },
+   loans: { routeName: ROUTES_NAMES.loans, labelKey: 'navigation.loans', icon: HandCoinsIcon },
++  creditCards: { routeName: ROUTES_NAMES.creditCards, labelKey: 'navigation.creditCards', icon: WalletCardsIcon },
++  debtPayoff: { routeName: ROUTES_NAMES.debtPayoff, labelKey: 'navigation.debtPayoff', icon: TrendingDownIcon },
+   investments: { routeName: ROUTES_NAMES.investments, labelKey: 'navigation.investments', icon: TrendingUpIcon },
+   venture: { routeName: ROUTES_NAMES.venture, labelKey: 'navigation.venture', icon: RocketIcon },
+   transactionsList: {
+diff --git a/packages/frontend/src/components/sidebar/nav-tree.test.ts b/packages/frontend/src/components/sidebar/nav-tree.test.ts
+index 6895014..742d39d 100644
+--- a/packages/frontend/src/components/sidebar/nav-tree.test.ts
++++ b/packages/frontend/src/components/sidebar/nav-tree.test.ts
+@@ -40,7 +40,10 @@ describe('resolveNavTree', () => {
+         id: 'transactions',
+         children: ['automations', 'transactionsList', 'transactionGroups', 'review', 'optimizations'],
+       },
+-      { id: 'accounts', children: ['venture', 'accountsList', 'loans', 'trackers', 'recurringPayments'] },
++      {
++        id: 'accounts',
++        children: ['venture', 'accountsList', 'creditCards', 'loans', 'debtPayoff', 'trackers', 'recurringPayments'],
++      },
+       { id: 'analytics' },
+       { id: 'calendar' },
+     ];
+@@ -59,7 +62,7 @@ describe('resolveNavTree', () => {
+     expect(outline({ layout })).toEqual([
+       { id: 'dashboard' },
+       { id: 'analytics' },
+-      { id: 'accounts', children: ['venture', 'accountsList', 'loans', 'investments'] },
++      { id: 'accounts', children: ['venture', 'accountsList', 'creditCards', 'loans', 'debtPayoff', 'investments'] },
+       {
+         id: 'transactions',
+         children: ['transactionsList', 'review', 'transactionGroups', 'optimizations', 'automations'],
+@@ -84,7 +87,9 @@ describe('resolveNavTree', () => {
+     expect(new Set(ids).size).toBe(ids.length);
+     expect(tree.find(({ id }) => id === 'accounts')!.children!.map(({ id }) => id)).toEqual([
+       'accountsList',
++      'creditCards',
+       'loans',
++      'debtPayoff',
+       'investments',
+       'venture',
+     ]);
+@@ -109,24 +114,42 @@ describe('buildNavItems', () => {
+   it('leaves out hidden pages, still highlighting the group of a hidden one', () => {
+     const items = itemsFor({ visibility: { calendar: false, loans: false }, activePage: 'loans' });
+     expect(items.map(({ id }) => id)).toEqual(['dashboard', 'accounts', 'transactions', 'planned', 'analytics']);
+-    expect(items[1]!.children!.map(({ id }) => id)).toEqual(['accountsList', 'investments', 'venture']);
++    expect(items[1]!.children!.map(({ id }) => id)).toEqual([
++      'accountsList',
++      'creditCards',
++      'debtPayoff',
++      'investments',
++      'venture',
++    ]);
+     expect(activeIds({ items })).toEqual(['accounts']);
+   });
+ 
+   it('links a group to its first visible page, and drops a group with none', () => {
+     const items = itemsFor({
+-      visibility: { budget: false, accountsList: false, loans: false, investments: false, venture: false },
++      visibility: {
++        budget: false,
++        accountsList: false,
++        creditCards: false,
++        debtPayoff: false,
++        loans: false,
++        investments: false,
++        venture: false,
++      },
+     });
+     expect(items.map(({ id }) => id)).toEqual(['dashboard', 'transactions', 'calendar', 'planned', 'analytics']);
+     expect(items.find(({ id }) => id === 'planned')!.routeName).toBe(SIDEBAR_NAV_PAGES.goals.routeName);
+   });
+ 
+   it('turns a group into a link only when its main page is the last one left', () => {
+-    const [, onlyMain] = itemsFor({ visibility: { loans: false, investments: false, venture: false } });
++    const [, onlyMain] = itemsFor({
++      visibility: { creditCards: false, debtPayoff: false, loans: false, investments: false, venture: false },
++    });
+     expect(onlyMain).toMatchObject({ id: 'accounts', routeName: SIDEBAR_NAV_PAGES.accountsList.routeName });
+     expect(onlyMain!.children).toBeUndefined();
+ 
+-    const [, onlyLoans] = itemsFor({ visibility: { accountsList: false, investments: false, venture: false } });
++    const [, onlyLoans] = itemsFor({
++      visibility: { accountsList: false, creditCards: false, debtPayoff: false, investments: false, venture: false },
++    });
+     expect(onlyLoans!.children!.map(({ id }) => id)).toEqual(['loans']);
+   });
+ 
+diff --git a/packages/frontend/src/components/sidebar/nav-tree.ts b/packages/frontend/src/components/sidebar/nav-tree.ts
+index 95253a8..77cf068 100644
+--- a/packages/frontend/src/components/sidebar/nav-tree.ts
++++ b/packages/frontend/src/components/sidebar/nav-tree.ts
+@@ -29,7 +29,10 @@ const pageNodes = ({ ids }: { ids: SidebarNavPageId[] }): NavPageNode[] => ids.m
+ 
+ export const DEFAULT_NAV_TREE: readonly NavNode[] = [
+   { id: 'dashboard' },
+-  { id: 'accounts', children: pageNodes({ ids: ['accountsList', 'loans', 'investments', 'venture'] }) },
++  {
++    id: 'accounts',
++    children: pageNodes({ ids: ['accountsList', 'creditCards', 'loans', 'debtPayoff', 'investments', 'venture'] }),
++  },
+   {
+     id: 'transactions',
+     children: pageNodes({ ids: ['transactionsList', 'review', 'transactionGroups', 'optimizations', 'automations'] }),
+diff --git a/packages/frontend/src/components/sidebar/sidebar-draft.test.ts b/packages/frontend/src/components/sidebar/sidebar-draft.test.ts
+index 2caa3d8..f391eba 100644
+--- a/packages/frontend/src/components/sidebar/sidebar-draft.test.ts
++++ b/packages/frontend/src/components/sidebar/sidebar-draft.test.ts
+@@ -25,7 +25,7 @@ describe('buildSidebarPatch', () => {
+           id: 'transactions',
+           children: ['transactionsList', 'review', 'transactionGroups', 'optimizations', 'automations'],
+         },
+-        { id: 'accounts', children: ['accountsList', 'loans', 'investments', 'venture'] },
++        { id: 'accounts', children: ['accountsList', 'creditCards', 'loans', 'debtPayoff', 'investments', 'venture'] },
+         { id: 'dashboard' },
+       ],
+       sidebarSectionsOrder: ['loans', 'assets', 'vehicles', 'ventures', 'portfolios'],
+diff --git a/packages/frontend/src/composable/data-queries/debts.ts b/packages/frontend/src/composable/data-queries/debts.ts
+new file mode 100644
+index 0000000..1391d52
+--- /dev/null
++++ b/packages/frontend/src/composable/data-queries/debts.ts
+@@ -0,0 +1,21 @@
++import { getCreditCards, getDebtPlanInputs, upsertCreditCard } from '@/api/debts';
++import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
++import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
++
++export const useCreditCards = () =>
++  useQuery({ queryKey: VUE_QUERY_CACHE_KEYS.creditCardsList, queryFn: getCreditCards });
++
++export const useDebtPlanInputs = () =>
++  useQuery({ queryKey: VUE_QUERY_CACHE_KEYS.debtPlanInputs, queryFn: getDebtPlanInputs });
++
++export const useUpsertCreditCard = () => {
++  const queryClient = useQueryClient();
++
++  return useMutation({
++    mutationFn: upsertCreditCard,
++    onSuccess: () => {
++      queryClient.invalidateQueries({ queryKey: VUE_QUERY_CACHE_KEYS.creditCardsList });
++      queryClient.invalidateQueries({ queryKey: VUE_QUERY_CACHE_KEYS.debtPlanInputs });
++    },
++  });
++};
+diff --git a/packages/frontend/src/i18n/locales/chunks/en/layout.json b/packages/frontend/src/i18n/locales/chunks/en/layout.json
+index 89fadbb..fe9f6e3 100644
+--- a/packages/frontend/src/i18n/locales/chunks/en/layout.json
++++ b/packages/frontend/src/i18n/locales/chunks/en/layout.json
+@@ -5,6 +5,8 @@
+     "accountsList": "All accounts",
+     "investments": "Investments",
+     "loans": "Loans",
++    "creditCards": "Credit cards",
++    "debtPayoff": "Debt payoff",
+     "allTransactions": "All transactions",
+     "review": "Review",
+     "transactions": "Transactions",
+diff --git a/packages/frontend/src/i18n/locales/chunks/en/pages/debts.json b/packages/frontend/src/i18n/locales/chunks/en/pages/debts.json
+new file mode 100644
+index 0000000..9d67f9b
+--- /dev/null
++++ b/packages/frontend/src/i18n/locales/chunks/en/pages/debts.json
+@@ -0,0 +1,139 @@
++{
++  "creditCards": {
++    "title": "Credit cards",
++    "addCard": "Add card",
++    "loadError": "Failed to load credit cards.",
++    "tryAgain": "Try again",
++    "addTerms": "Add card details",
++    "editTerms": "Edit details of {name}",
++    "empty": {
++      "title": "No credit cards yet",
++      "description": "Add a card to see its statement balance, minimum payment and due date."
++    },
++    "summary": {
++      "owed": "Total owed",
++      "utilization": "Credit used",
++      "statementsDue": "Statements left to pay",
++      "minimumsDue": "Minimums left to pay"
++    },
++    "table": {
++      "card": "Card",
++      "owed": "Owed now",
++      "limit": "Limit",
++      "used": "{percent}% used",
++      "statement": "Statement left",
++      "ofStatement": "of {amount}",
++      "minimum": "Minimum left",
++      "due": "Due",
++      "apr": "APR"
++    },
++    "status": {
++      "due": "To pay",
++      "minimum-paid": "Minimum paid",
++      "paid": "Paid",
++      "overdue": "Past due"
++    },
++    "form": {
++      "description": "You'll find these on the card's statement.",
++      "statementDay": "Statement closing day",
++      "dueDay": "Payment due day",
++      "apr": "APR",
++      "minimumTitle": "Minimum payment: the larger of",
++      "minPercent": "Percent of balance",
++      "minFloor": "Fixed amount",
++      "plusInterest": "Plus the month's interest",
++      "statementMinimum": "Minimum on the {date} statement",
++      "calculated": "Calculated",
++      "save": "Save",
++      "cancel": "Cancel",
++      "saved": "Card details saved",
++      "saveError": "Couldn't save the card details",
++      "errors": {
++        "day": "Enter a whole number",
++        "range": "Out of range"
++      }
++    }
++  },
++  "debtPayoff": {
++    "title": "Debt payoff",
++    "loadError": "Failed to load your debts.",
++    "tryAgain": "Try again",
++    "never": "Over 50 years",
++    "empty": {
++      "title": "No debts to pay off",
++      "description": "Credit cards and loans with a balance show up here."
++    },
++    "incomplete": {
++      "title": "Not in the plan yet, so the extra cash below is too high",
++      "card": "needs its card details",
++      "loan": "needs a minimum or planned payment"
++    },
++    "cashFlow": {
++      "title": "Expected each month",
++      "income": "Income",
++      "incomeHint": {
++        "recurring": "Your active recurring income.",
++        "average": "No recurring income is set up, so this is your average over the last {count} full months."
++      },
++      "bills": "Bills",
++      "billsHint": "Your active recurring payments, without loans.",
++      "minimums": "Minimum payments",
++      "minimumsHint": "This month's required payments on all your debts. A debt left out of the plan counts at its planned payment.",
++      "everyday": "Everyday spending",
++      "everydayHint": "Average spending over the last {count} full months, minus bills and loan payments. Type your own amount, or clear it to use the average.",
++      "leftover": "Extra cash",
++      "extra": "Put toward debt",
++      "extraHint": "All the extra cash by default. Type a smaller amount to keep some.",
++      "shortfall": "Expected spending is {amount} above income, so there is nothing extra to pay.",
++      "aboveLeftover": "This is more than the extra cash you're expected to have."
++    },
++    "strategy": {
++      "title": "Payoff method",
++      "debtFree": "Debt-free",
++      "interest": "Interest",
++      "saved": "{count} month sooner and {amount} less interest than paying only the minimums | {count} months sooner and {amount} less interest than paying only the minimums",
++      "neverWithMinimums": "Paying only the minimums would take over 50 years",
++      "avalanche": {
++        "name": "Avalanche",
++        "description": "Highest interest rate first"
++      },
++      "snowball": {
++        "name": "Snowball",
++        "description": "Smallest balance first"
++      },
++      "utilization": {
++        "name": "Credit usage",
++        "description": "Card closest to its limit first"
++      },
++      "custom": {
++        "name": "My order",
++        "description": "The order you set in the table"
++      }
++    },
++    "payments": {
++      "title": "Payments this month",
++      "debt": "Debt",
++      "balance": "Balance",
++      "apr": "APR",
++      "minimum": "Minimum",
++      "extra": "Extra",
++      "total": "Pay",
++      "paidOff": "Paid off",
++      "include": "In plan",
++      "includeHint": "A debt left out keeps its regular payment and never gets extra money.",
++      "includeDebt": "Include {name} in the plan",
++      "moveUp": "Move {name} up",
++      "moveDown": "Move {name} down",
++      "totals": "Total"
++    },
++    "schedule": {
++      "title": "Month by month",
++      "month": "Month",
++      "extraTo": "Extra goes to",
++      "payment": "Payment",
++      "interest": "Interest",
++      "balance": "Balance left",
++      "showAll": "Show all {count} months"
++    }
++  }
++}
+diff --git a/packages/frontend/src/i18n/locales/chunks/uk/layout.json b/packages/frontend/src/i18n/locales/chunks/uk/layout.json
+index 202e997..981fe8e 100644
+--- a/packages/frontend/src/i18n/locales/chunks/uk/layout.json
++++ b/packages/frontend/src/i18n/locales/chunks/uk/layout.json
+@@ -5,6 +5,8 @@
+     "accountsList": "Усі рахунки",
+     "investments": "Інвестиції",
+     "loans": "Кредити",
++    "creditCards": "Кредитні картки",
++    "debtPayoff": "Погашення боргів",
+     "allTransactions": "Всі транзакції",
+     "review": "Перевірка",
+     "transactions": "Транзакції",
+diff --git a/packages/frontend/src/i18n/locales/chunks/uk/pages/debts.json b/packages/frontend/src/i18n/locales/chunks/uk/pages/debts.json
+new file mode 100644
+index 0000000..9c72c90
+--- /dev/null
++++ b/packages/frontend/src/i18n/locales/chunks/uk/pages/debts.json
+@@ -0,0 +1,139 @@
++{
++  "creditCards": {
++    "title": "Кредитні картки",
++    "addCard": "Додати картку",
++    "loadError": "Не вдалося завантажити кредитні картки.",
++    "tryAgain": "Спробувати ще раз",
++    "addTerms": "Додати умови картки",
++    "editTerms": "Редагувати умови: {name}",
++    "empty": {
++      "title": "Кредитних карток ще немає",
++      "description": "Додайте картку, щоб бачити баланс виписки, мінімальний платіж і дату сплати."
++    },
++    "summary": {
++      "owed": "Загальний борг",
++      "utilization": "Використано ліміту",
++      "statementsDue": "Залишок за виписками",
++      "minimumsDue": "Залишок мінімальних платежів"
++    },
++    "table": {
++      "card": "Картка",
++      "owed": "Борг зараз",
++      "limit": "Ліміт",
++      "used": "використано {percent}%",
++      "statement": "Залишок за випискою",
++      "ofStatement": "із {amount}",
++      "minimum": "Залишок мінімуму",
++      "due": "Сплатити до",
++      "apr": "Річна ставка"
++    },
++    "status": {
++      "due": "До сплати",
++      "minimum-paid": "Мінімум сплачено",
++      "paid": "Сплачено",
++      "overdue": "Прострочено"
++    },
++    "form": {
++      "description": "Ці дані є у виписці за карткою.",
++      "statementDay": "День закриття виписки",
++      "dueDay": "День сплати",
++      "apr": "Річна ставка",
++      "minimumTitle": "Мінімальний платіж: більше з двох",
++      "minPercent": "Відсоток від балансу",
++      "minFloor": "Фіксована сума",
++      "plusInterest": "Плюс відсотки за місяць",
++      "statementMinimum": "Мінімум у виписці за {date}",
++      "calculated": "Розраховано",
++      "save": "Зберегти",
++      "cancel": "Скасувати",
++      "saved": "Умови картки збережено",
++      "saveError": "Не вдалося зберегти умови картки",
++      "errors": {
++        "day": "Введіть ціле число",
++        "range": "Значення поза межами"
++      }
++    }
++  },
++  "debtPayoff": {
++    "title": "Погашення боргів",
++    "loadError": "Не вдалося завантажити борги.",
++    "tryAgain": "Спробувати ще раз",
++    "never": "Понад 50 років",
++    "empty": {
++      "title": "Немає боргів для погашення",
++      "description": "Тут з’являться кредитні картки та кредити із залишком боргу."
++    },
++    "incomplete": {
++      "title": "Ще не в плані, тому вільні кошти нижче завищені",
++      "card": "— додайте умови картки",
++      "loan": "— додайте мінімальний або запланований платіж"
++    },
++    "cashFlow": {
++      "title": "Очікується щомісяця",
++      "income": "Дохід",
++      "incomeHint": {
++        "recurring": "Ваш активний регулярний дохід.",
++        "average": "Регулярний дохід не налаштовано, тому це середнє за останні повні місяці ({count})."
++      },
++      "bills": "Рахунки до сплати",
++      "billsHint": "Ваші активні регулярні платежі без кредитів.",
++      "minimums": "Мінімальні платежі",
++      "minimumsHint": "Обов’язкові платежі цього місяця за всіма боргами. Борг поза планом враховано за його запланованим платежем.",
++      "everyday": "Повсякденні витрати",
++      "everydayHint": "Середні витрати за останні повні місяці ({count}) без регулярних платежів і платежів за кредитами. Введіть власну суму або очистьте поле, щоб використати середнє.",
++      "leftover": "Вільні кошти",
++      "extra": "Спрямувати на борги",
++      "extraHint": "За замовчуванням усі вільні кошти. Введіть меншу суму, щоб частину залишити собі.",
++      "shortfall": "Очікувані витрати перевищують дохід на {amount}, тож на додатковий платіж коштів немає.",
++      "aboveLeftover": "Це більше, ніж очікувані вільні кошти."
++    },
++    "strategy": {
++      "title": "Метод погашення",
++      "debtFree": "Без боргів",
++      "interest": "Відсотки",
++      "saved": "На {count} місяць швидше й на {amount} менше відсотків, ніж з мінімальними платежами | На {count} місяці швидше й на {amount} менше відсотків, ніж з мінімальними платежами | На {count} місяців швидше й на {amount} менше відсотків, ніж з мінімальними платежами",
++      "neverWithMinimums": "Лише мінімальними платежами борг гасився б понад 50 років",
++      "avalanche": {
++        "name": "Лавина",
++        "description": "Спочатку найвища ставка"
++      },
++      "snowball": {
++        "name": "Снігова куля",
++        "description": "Спочатку найменший борг"
++      },
++      "utilization": {
++        "name": "Використання ліміту",
++        "description": "Спочатку картка, найближча до ліміту"
++      },
++      "custom": {
++        "name": "Мій порядок",
++        "description": "Порядок, заданий у таблиці"
++      }
++    },
++    "payments": {
++      "title": "Платежі цього місяця",
++      "debt": "Борг",
++      "balance": "Залишок",
++      "apr": "Річна ставка",
++      "minimum": "Мінімум",
++      "extra": "Додатково",
++      "total": "Сплатити",
++      "paidOff": "Погашено",
++      "include": "У плані",
++      "includeHint": "Борг поза планом зберігає звичайний платіж і не отримує додаткових коштів.",
++      "includeDebt": "Додати до плану: {name}",
++      "moveUp": "Перемістити вгору: {name}",
++      "moveDown": "Перемістити вниз: {name}",
++      "totals": "Разом"
++    },
++    "schedule": {
++      "title": "Помісячно",
++      "month": "Місяць",
++      "extraTo": "Додатковий платіж",
++      "payment": "Платіж",
++      "interest": "Відсотки",
++      "balance": "Залишок боргу",
++      "showAll": "Показати всі місяці ({count})"
++    }
++  }
++}
+diff --git a/packages/frontend/src/i18n/types.ts b/packages/frontend/src/i18n/types.ts
+index d54ba55..982ba6e 100644
+--- a/packages/frontend/src/i18n/types.ts
++++ b/packages/frontend/src/i18n/types.ts
+@@ -31,6 +31,7 @@ const I18N_CHUNKS = [
+   'pages/analytics',
+   'pages/investments',
+   'pages/loans',
++  'pages/debts',
+   'pages/portfolio-detail',
+   'pages/venture',
+   'pages/import-csv',
+diff --git a/packages/frontend/src/pages/credit-cards/components/card-list.vue b/packages/frontend/src/pages/credit-cards/components/card-list.vue
+new file mode 100644
+index 0000000..e3e4fa3
+--- /dev/null
++++ b/packages/frontend/src/pages/credit-cards/components/card-list.vue
+@@ -0,0 +1,114 @@
++<script setup lang="ts">
++import AccountLogo from '@/components/common/account-logo.vue';
++import { Button } from '@/components/lib/ui/button';
++import { useFormatCurrency } from '@/composable/formatters';
++import { useDateLocale } from '@/composable/use-date-locale';
++import { ROUTES_NAMES } from '@/routes/constants';
++import type { AccountModel, CreditCardApiResponse, CreditCardStatementStatus } from '@bt/shared/types';
++import { PencilIcon, PlusIcon } from '@lucide/vue';
++import { parseISO } from 'date-fns';
++
++type CardItem = { card: CreditCardApiResponse; account: AccountModel };
++
++defineProps<{ cards: CardItem[] }>();
++const emit = defineEmits<{ edit: [item: CardItem] }>();
++
++const { formatAmountByCurrencyCode } = useFormatCurrency();
++const { format } = useDateLocale();
++
++const money = ({ amount, card }: { amount: number; card: CreditCardApiResponse }) =>
++  formatAmountByCurrencyCode({ amount, currencyCode: card.currencyCode });
++const day = (value: string) => format(parseISO(value), 'd MMM');
++
++const MEDIUM_UTILIZATION = 40;
++const HIGH_UTILIZATION = 70;
++const utilizationClass = (value: number) => {
++  if (value >= HIGH_UTILIZATION) return 'text-app-expense-color';
++  return value >= MEDIUM_UTILIZATION ? 'text-warning-text' : 'text-muted-foreground';
++};
++
++const STATUS_CLASS: Record<CreditCardStatementStatus, string> = {
++  due: 'text-muted-foreground',
++  'minimum-paid': 'text-muted-foreground',
++  paid: 'text-success-text',
++  overdue: 'text-destructive-text',
++};
++</script>
++
++<template>
++  <div class="bg-card overflow-x-auto rounded-xl border">
++    <table class="w-full min-w-3xl text-sm">
++      <thead class="bg-table-header text-muted-foreground">
++        <tr class="[&>th]:px-4 [&>th]:py-2.5 [&>th]:font-medium [&>th]:whitespace-nowrap">
++          <th class="text-left">{{ $t('creditCards.table.card') }}</th>
++          <th class="text-right">{{ $t('creditCards.table.owed') }}</th>
++          <th class="text-right">{{ $t('creditCards.table.limit') }}</th>
++          <th class="text-right">{{ $t('creditCards.table.statement') }}</th>
++          <th class="text-right">{{ $t('creditCards.table.minimum') }}</th>
++          <th class="text-right">{{ $t('creditCards.table.due') }}</th>
++          <th class="text-right">{{ $t('creditCards.table.apr') }}</th>
++          <th />
++        </tr>
++      </thead>
++      <tbody class="divide-border divide-y">
++        <tr
++          v-for="{ card, account } in cards"
++          :key="card.accountId"
++          class="[&>td]:px-4 [&>td]:py-3 [&>td]:tabular-nums"
++        >
++          <td>
++            <RouterLink
++              :to="{ name: ROUTES_NAMES.account, params: { id: card.accountId } }"
++              class="flex max-w-60 items-center gap-3 font-medium hover:underline"
++            >
++              <AccountLogo :account="account" class="size-8 shrink-0" />
++              <span class="truncate">{{ account.name }}</span>
++            </RouterLink>
++          </td>
++          <td class="text-right font-medium">{{ money({ amount: card.owed, card }) }}</td>
++          <td class="text-right">
++            <template v-if="card.utilization !== null">
++              {{ money({ amount: card.creditLimit, card }) }}
++              <div class="text-xs" :class="utilizationClass(card.utilization)">
++                {{ $t('creditCards.table.used', { percent: card.utilization }) }}
++              </div>
++            </template>
++            <template v-else>—</template>
++          </td>
++          <template v-if="card.statement && card.terms">
++            <td class="text-right">
++              {{ money({ amount: card.statement.remaining, card }) }}
++              <div v-if="card.statement.paidSince > 0" class="text-muted-foreground text-xs">
++                {{ $t('creditCards.table.ofStatement', { amount: money({ amount: card.statement.balance, card }) }) }}
++              </div>
++            </td>
++            <td class="text-right">{{ money({ amount: card.statement.minimumRemaining, card }) }}</td>
++            <td class="text-right whitespace-nowrap">
++              {{ day(card.statement.dueDate) }}
++              <div class="text-xs" :class="STATUS_CLASS[card.statement.status]">
++                {{ $t(`creditCards.status.${card.statement.status}`) }}
++              </div>
++            </td>
++            <td class="text-right">{{ card.terms.apr }}%</td>
++            <td class="text-right">
++              <Button
++                variant="ghost"
++                size="icon-sm"
++                :aria-label="$t('creditCards.editTerms', { name: account.name })"
++                @click="emit('edit', { card, account })"
++              >
++                <PencilIcon class="size-4" />
++              </Button>
++            </td>
++          </template>
++          <td v-else colspan="5" class="text-right">
++            <Button variant="outline" size="sm" @click="emit('edit', { card, account })">
++              <PlusIcon class="size-4" />
++              {{ $t('creditCards.addTerms') }}
++            </Button>
++          </td>
++        </tr>
++      </tbody>
++    </table>
++  </div>
++</template>
+diff --git a/packages/frontend/src/pages/credit-cards/components/card-terms-dialog.vue b/packages/frontend/src/pages/credit-cards/components/card-terms-dialog.vue
+new file mode 100644
+index 0000000..b074590
+--- /dev/null
++++ b/packages/frontend/src/pages/credit-cards/components/card-terms-dialog.vue
+@@ -0,0 +1,214 @@
++<script setup lang="ts">
++import CurrencyChip from '@/components/common/currency-chip.vue';
++import ResponsiveDialog from '@/components/common/responsive-dialog.vue';
++import InputField from '@/components/fields/input-field.vue';
++import { Button } from '@/components/lib/ui/button';
++import { Checkbox } from '@/components/lib/ui/checkbox';
++import { useNotificationCenter } from '@/components/notification-center';
++import { useFormValidation } from '@/composable';
++import { useUpsertCreditCard } from '@/composable/data-queries/debts';
++import { useFormatCurrency } from '@/composable/formatters';
++import { useDateLocale } from '@/composable/use-date-locale';
++import { getCurrencyDecimals } from '@/js/helpers/currency-decimals';
++import { CREDIT_CARD_LIMITS, type CreditCardApiResponse, DEFAULT_CARD_MIN_PAYMENT } from '@bt/shared/types';
++import { between, integer, minValue, required } from '@vuelidate/validators';
++import { parseISO } from 'date-fns';
++import { computed, reactive, watch } from 'vue';
++import { useI18n } from 'vue-i18n';
++
++const FORM_ID = 'card-terms-form';
++const LAST_DAY = 31;
++
++const props = defineProps<{ card: CreditCardApiResponse; name: string }>();
++const open = defineModel<boolean>('open', { required: true });
++
++const { t } = useI18n();
++const { format } = useDateLocale();
++const { formatAmountByCurrencyCode } = useFormatCurrency();
++const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
++const { mutateAsync, isPending } = useUpsertCreditCard();
++
++const decimals = computed(() => getCurrencyDecimals({ code: props.card.currencyCode }));
++
++const buildForm = () => {
++  const { terms, statement } = props.card;
++  return {
++    statementDay: terms?.statementDay ?? (null as number | null),
++    dueDay: terms?.dueDay ?? (null as number | null),
++    apr: terms?.apr ?? (null as number | null),
++    minPaymentPercent: (terms?.minPaymentPercent ?? DEFAULT_CARD_MIN_PAYMENT.percent) as number | null,
++    minPaymentFloor: (terms?.minPaymentFloor ?? DEFAULT_CARD_MIN_PAYMENT.floor) as number | null,
++    minPaymentIncludesInterest: terms?.minPaymentIncludesInterest ?? false,
++    statementMinimum: statement?.isMinimumManual ? statement.minimum : (null as number | null),
++  };
++};
++const form = reactive(buildForm());
++
++const day = { required, integer, between: between(1, LAST_DAY) };
++const rules = {
++  form: {
++    statementDay: day,
++    dueDay: day,
++    apr: { required, between: between(CREDIT_CARD_LIMITS.apr.min, CREDIT_CARD_LIMITS.apr.max) },
++    minPaymentPercent: {
++      required,
++      between: between(CREDIT_CARD_LIMITS.minPaymentPercent.min, CREDIT_CARD_LIMITS.minPaymentPercent.max),
++    },
++    minPaymentFloor: { required, minValue: minValue(0) },
++  },
++};
++const { isFormValid, getFieldErrorMessage, touchField, resetValidation } = useFormValidation(
++  { form },
++  rules,
++  undefined,
++  {
++    customValidationMessages: {
++      integer: t('creditCards.form.errors.day'),
++      between: t('creditCards.form.errors.range'),
++    },
++  },
++);
++
++watch(open, (isOpen) => {
++  if (!isOpen) return;
++  Object.assign(form, buildForm());
++  resetValidation();
++});
++
++const statementMinimumLabel = computed(() =>
++  props.card.statement
++    ? t('creditCards.form.statementMinimum', { date: format(parseISO(props.card.statement.closingDate), 'd MMM') })
++    : null,
++);
++
++const submit = async () => {
++  if (isPending.value || !isFormValid()) return;
++  try {
++    await mutateAsync({
++      accountId: props.card.accountId,
++      statementDay: form.statementDay!,
++      dueDay: form.dueDay!,
++      apr: form.apr!,
++      minPaymentPercent: form.minPaymentPercent!,
++      minPaymentFloor: form.minPaymentFloor!,
++      minPaymentIncludesInterest: form.minPaymentIncludesInterest,
++      statementMinimum: form.statementMinimum,
++    });
++    addSuccessNotification(t('creditCards.form.saved'));
++    open.value = false;
++  } catch {
++    addErrorNotification(t('creditCards.form.saveError'));
++  }
++};
++</script>
++
++<template>
++  <ResponsiveDialog v-model:open="open" dialog-content-class="sm:max-w-lg">
++    <template #title>{{ name }}</template>
++    <template #description>{{ $t('creditCards.form.description') }}</template>
++
++    <form :id="FORM_ID" class="grid gap-5" @submit.prevent="submit">
++      <div class="grid grid-cols-2 items-start gap-4">
++        <InputField
++          v-model="form.statementDay"
++          type="number"
++          only-positive
++          :decimals="0"
++          :label="$t('creditCards.form.statementDay')"
++          placeholder="1–31"
++          :error-message="getFieldErrorMessage('form.statementDay')"
++          @blur="touchField('form.statementDay')"
++        />
++        <InputField
++          v-model="form.dueDay"
++          type="number"
++          only-positive
++          :decimals="0"
++          :label="$t('creditCards.form.dueDay')"
++          placeholder="1–31"
++          :error-message="getFieldErrorMessage('form.dueDay')"
++          @blur="touchField('form.dueDay')"
++        />
++      </div>
++
++      <InputField
++        v-model="form.apr"
++        type="number"
++        only-positive
++        :decimals="4"
++        :label="$t('creditCards.form.apr')"
++        placeholder="19.99"
++        :error-message="getFieldErrorMessage('form.apr')"
++        @blur="touchField('form.apr')"
++      >
++        <template #iconTrailing><span class="text-muted-foreground text-sm">%</span></template>
++      </InputField>
++
++      <fieldset class="grid gap-3">
++        <legend class="mb-3 text-sm font-medium">{{ $t('creditCards.form.minimumTitle') }}</legend>
++        <div class="grid grid-cols-2 items-start gap-4">
++          <InputField
++            v-model="form.minPaymentPercent"
++            type="number"
++            only-positive
++            :decimals="4"
++            :label="$t('creditCards.form.minPercent')"
++            placeholder="3"
++            :error-message="getFieldErrorMessage('form.minPaymentPercent')"
++            @blur="touchField('form.minPaymentPercent')"
++          >
++            <template #iconTrailing><span class="text-muted-foreground text-sm">%</span></template>
++          </InputField>
++          <InputField
++            v-model="form.minPaymentFloor"
++            type="number"
++            only-positive
++            :decimals="decimals"
++            :label="$t('creditCards.form.minFloor')"
++            placeholder="10"
++            trailing-icon-css-class="px-2"
++            :error-message="getFieldErrorMessage('form.minPaymentFloor')"
++            @blur="touchField('form.minPaymentFloor')"
++          >
++            <template #iconTrailing><CurrencyChip :code="card.currencyCode" /></template>
++          </InputField>
++        </div>
++        <label class="flex items-center gap-2 text-sm">
++          <Checkbox
++            :model-value="form.minPaymentIncludesInterest"
++            @update:model-value="form.minPaymentIncludesInterest = $event === true"
++          />
++          {{ $t('creditCards.form.plusInterest') }}
++        </label>
++      </fieldset>
++
++      <InputField
++        v-if="statementMinimumLabel && card.statement"
++        v-model="form.statementMinimum"
++        type="number"
++        only-positive
++        :decimals="decimals"
++        :label="statementMinimumLabel"
++        :placeholder="
++          card.statement.isMinimumManual
++            ? $t('creditCards.form.calculated')
++            : formatAmountByCurrencyCode({ amount: card.statement.minimum, currencyCode: card.currencyCode })
++        "
++        trailing-icon-css-class="px-2"
++      >
++        <template #iconTrailing><CurrencyChip :code="card.currencyCode" /></template>
++      </InputField>
++    </form>
++
++    <template #footer>
++      <div class="flex justify-end gap-2">
++        <Button type="button" variant="ghost" :disabled="isPending" @click="open = false">
++          {{ $t('creditCards.form.cancel') }}
++        </Button>
++        <Button type="submit" :form="FORM_ID" :loading="isPending" :disabled="isPending">
++          {{ $t('creditCards.form.save') }}
++        </Button>
++      </div>
++    </template>
++  </ResponsiveDialog>
++</template>
+diff --git a/packages/frontend/src/pages/credit-cards/components/cards-summary.vue b/packages/frontend/src/pages/credit-cards/components/cards-summary.vue
+new file mode 100644
+index 0000000..a3697d0
+--- /dev/null
++++ b/packages/frontend/src/pages/credit-cards/components/cards-summary.vue
+@@ -0,0 +1,46 @@
++<script setup lang="ts">
++import { useFormatCurrency } from '@/composable/formatters';
++import type { CreditCardApiResponse } from '@bt/shared/types';
++import { sumBy } from 'lodash-es';
++import { computed } from 'vue';
++import { useI18n } from 'vue-i18n';
++
++const props = defineProps<{ cards: CreditCardApiResponse[] }>();
++
++const { t } = useI18n();
++const { formatBaseCurrency } = useFormatCurrency();
++
++const items = computed(() => {
++  const withLimit = props.cards.filter(({ creditLimit }) => creditLimit > 0);
++  const limit = sumBy(withLimit, ({ ref }) => ref.creditLimit);
++  const used = sumBy(withLimit, ({ ref }) => ref.owed);
++  const total = (key: 'owed' | 'statementRemaining' | 'minimumRemaining') =>
++    formatBaseCurrency(sumBy(props.cards, ({ ref }) => ref[key]));
++
++  return [
++    { label: t('creditCards.summary.owed'), value: total('owed') },
++    { label: t('creditCards.summary.utilization'), value: limit > 0 ? `${Math.round((used / limit) * 100)}%` : '—' },
++    { label: t('creditCards.summary.statementsDue'), value: total('statementRemaining') },
++    { label: t('creditCards.summary.minimumsDue'), value: total('minimumRemaining') },
++  ];
++});
++</script>
++
++<template>
++  <div class="bg-card @container/cards-summary rounded-xl border">
++    <dl
++      class="divide-border grid grid-cols-1 divide-y px-4 @2xl/cards-summary:grid-cols-4 @2xl/cards-summary:divide-y-0 @2xl/cards-summary:py-4"
++    >
++      <div
++        v-for="item in items"
++        :key="item.label"
++        class="flex items-baseline justify-between gap-3 py-3 @2xl/cards-summary:block @2xl/cards-summary:py-0"
++      >
++        <dt class="text-muted-foreground text-sm">{{ item.label }}</dt>
++        <dd class="text-lg font-semibold tabular-nums @2xl/cards-summary:mt-1 @2xl/cards-summary:text-2xl">
++          {{ item.value }}
++        </dd>
++      </div>
++    </dl>
++  </div>
++</template>
+diff --git a/packages/frontend/src/pages/credit-cards/index.vue b/packages/frontend/src/pages/credit-cards/index.vue
+new file mode 100644
+index 0000000..a979d30
+--- /dev/null
++++ b/packages/frontend/src/pages/credit-cards/index.vue
+@@ -0,0 +1,77 @@
++<script setup lang="ts">
++import PageWrapper from '@/components/common/page-wrapper.vue';
++import CreateAccountDialog from '@/components/dialogs/create-account-dialog.vue';
++import { Button } from '@/components/lib/ui/button';
++import { useCreditCards } from '@/composable/data-queries/debts';
++import { useAccountsStore } from '@/stores';
++import { ACCOUNT_CATEGORIES, type AccountModel, type CreditCardApiResponse } from '@bt/shared/types';
++import { PlusIcon, WalletCardsIcon } from '@lucide/vue';
++import { storeToRefs } from 'pinia';
++import { computed, ref } from 'vue';
++
++import CardList from './components/card-list.vue';
++import CardTermsDialog from './components/card-terms-dialog.vue';
++import CardsSummary from './components/cards-summary.vue';
++
++const { data, isLoading, error, refetch } = useCreditCards();
++const { accountsRecord } = storeToRefs(useAccountsStore());
++
++const cards = computed(() =>
++  (data.value ?? []).flatMap((card) => {
++    const account = accountsRecord.value[card.accountId];
++    return account ? [{ card, account }] : [];
++  }),
++);
++const isLoaded = computed(() => !isLoading.value && (!data.value?.length || cards.value.length > 0));
++
++const editing = ref<{ card: CreditCardApiResponse; account: AccountModel } | null>(null);
++const isEditorOpen = ref(false);
++const edit = (item: { card: CreditCardApiResponse; account: AccountModel }) => {
++  editing.value = item;
++  isEditorOpen.value = true;
++};
++</script>
++
++<template>
++  <PageWrapper>
++    <div class="mb-6 flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
++      <h1 class="text-3xl font-semibold tracking-tight">{{ $t('creditCards.title') }}</h1>
++
++      <CreateAccountDialog v-if="cards.length" :default-category="ACCOUNT_CATEGORIES.creditCard" @created="refetch()">
++        <Button>
++          <PlusIcon class="size-4" />
++          {{ $t('creditCards.addCard') }}
++        </Button>
++      </CreateAccountDialog>
++    </div>
++
++    <div v-if="error" class="py-12 text-center">
++      <p class="text-destructive-text mb-4">{{ $t('creditCards.loadError') }}</p>
++      <Button @click="refetch()">{{ $t('creditCards.tryAgain') }}</Button>
++    </div>
++
++    <div v-else-if="!isLoaded" class="grid gap-6">
++      <div class="bg-muted h-24 animate-pulse rounded-xl" />
++      <div class="bg-muted h-56 animate-pulse rounded-xl" />
++    </div>
++
++    <template v-else-if="cards.length">
++      <CardsSummary class="mb-6" :cards="cards.map(({ card }) => card)" />
++      <CardList :cards="cards" @edit="edit" />
++    </template>
++
++    <div v-else class="py-16 text-center">
++      <WalletCardsIcon class="text-muted-foreground mx-auto mb-4 size-10" />
++      <h2 class="mb-2 text-xl font-semibold">{{ $t('creditCards.empty.title') }}</h2>
++      <p class="text-muted-foreground mx-auto mb-6 max-w-md">{{ $t('creditCards.empty.description') }}</p>
++      <CreateAccountDialog :default-category="ACCOUNT_CATEGORIES.creditCard" @created="refetch()">
++        <Button size="lg">
++          <PlusIcon class="size-4" />
++          {{ $t('creditCards.addCard') }}
++        </Button>
++      </CreateAccountDialog>
++    </div>
++
++    <CardTermsDialog v-if="editing" v-model:open="isEditorOpen" :card="editing.card" :name="editing.account.name" />
++  </PageWrapper>
++</template>
+diff --git a/packages/frontend/src/pages/debt-payoff/components/cash-flow-card.vue b/packages/frontend/src/pages/debt-payoff/components/cash-flow-card.vue
+new file mode 100644
+index 0000000..5becd45
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/components/cash-flow-card.vue
+@@ -0,0 +1,117 @@
++<script setup lang="ts">
++import HintIcon from '@/components/common/hint-icon.vue';
++import InputField from '@/components/fields/input-field.vue';
++import { Callout } from '@/components/lib/ui/callout';
++import { useFormatCurrency } from '@/composable/formatters';
++import type { DebtPlanInputs, DebtPlanSettings } from '@bt/shared/types';
++import { ref, watch } from 'vue';
++
++import type { ResolvedPlan } from '../utils/resolve-plan';
++
++type AmountKey = 'everydaySpending' | 'extraPayment';
++
++const props = defineProps<{ inputs: DebtPlanInputs; plan: ResolvedPlan; settings: DebtPlanSettings }>();
++const emit = defineEmits<{ update: [patch: DebtPlanSettings] }>();
++
++const { formatBaseCurrency } = useFormatCurrency();
++
++// Saved on blur or Enter; an empty field goes back to the calculated amount.
++const drafts = ref<Record<AmountKey, number | null>>({ everydaySpending: null, extraPayment: null });
++watch(
++  () => [props.settings.everydaySpending, props.settings.extraPayment] as const,
++  ([everydaySpending = null, extraPayment = null]) => {
++    drafts.value = { everydaySpending, extraPayment };
++  },
++  { immediate: true },
++);
++const save = (key: AmountKey) => {
++  if (drafts.value[key] !== (props.settings[key] ?? null)) emit('update', { [key]: drafts.value[key] });
++};
++</script>
++
++<template>
++  <section class="bg-card @container/cash-flow rounded-xl border p-4 @xl/cash-flow:p-6">
++    <h2 class="mb-4 text-lg font-semibold">{{ $t('debtPayoff.cashFlow.title') }}</h2>
++
++    <dl class="grid gap-3 text-sm [&_dd]:tabular-nums [&>div]:flex [&>div]:items-center [&>div]:justify-between">
++      <div>
++        <dt class="flex items-center gap-1.5">
++          {{ $t('debtPayoff.cashFlow.income') }}
++          <HintIcon
++            :content="
++              $t(`debtPayoff.cashFlow.incomeHint.${inputs.cashFlow.incomeSource}`, {
++                count: inputs.cashFlow.monthsAveraged,
++              })
++            "
++          />
++        </dt>
++        <dd>{{ formatBaseCurrency(inputs.cashFlow.monthlyIncome) }}</dd>
++      </div>
++      <div>
++        <dt class="flex items-center gap-1.5">
++          {{ $t('debtPayoff.cashFlow.bills') }}
++          <HintIcon :content="$t('debtPayoff.cashFlow.billsHint')" />
++        </dt>
++        <dd>{{ formatBaseCurrency(-inputs.cashFlow.monthlyBills) }}</dd>
++      </div>
++      <div>
++        <dt class="flex items-center gap-1.5">
++          {{ $t('debtPayoff.cashFlow.minimums') }}
++          <HintIcon :content="$t('debtPayoff.cashFlow.minimumsHint')" />
++        </dt>
++        <dd>{{ formatBaseCurrency(-plan.minimums) }}</dd>
++      </div>
++      <div>
++        <dt class="flex items-center gap-1.5">
++          {{ $t('debtPayoff.cashFlow.everyday') }}
++          <HintIcon :content="$t('debtPayoff.cashFlow.everydayHint', { count: inputs.cashFlow.monthsAveraged })" />
++        </dt>
++        <dd class="w-32">
++          <InputField
++            v-model="drafts.everydaySpending"
++            type="number"
++            only-positive
++            size="sm"
++            class="text-right"
++            :decimals="inputs.decimals"
++            :placeholder="inputs.cashFlow.everydaySpending.toFixed(inputs.decimals)"
++            :aria-label="$t('debtPayoff.cashFlow.everyday')"
++            @blur="save('everydaySpending')"
++            @keydown.enter="save('everydaySpending')"
++          />
++        </dd>
++      </div>
++      <div class="border-t pt-3 text-base font-semibold">
++        <dt>{{ $t('debtPayoff.cashFlow.leftover') }}</dt>
++        <dd :class="plan.leftover < 0 && 'text-app-expense-color'">{{ formatBaseCurrency(plan.leftover) }}</dd>
++      </div>
++      <div>
++        <dt class="flex items-center gap-1.5">
++          {{ $t('debtPayoff.cashFlow.extra') }}
++          <HintIcon :content="$t('debtPayoff.cashFlow.extraHint')" />
++        </dt>
++        <dd class="w-32">
++          <InputField
++            v-model="drafts.extraPayment"
++            type="number"
++            only-positive
++            size="sm"
++            class="text-right"
++            :decimals="inputs.decimals"
++            :placeholder="Math.max(0, plan.leftover).toFixed(inputs.decimals)"
++            :aria-label="$t('debtPayoff.cashFlow.extra')"
++            @blur="save('extraPayment')"
++            @keydown.enter="save('extraPayment')"
++          />
++        </dd>
++      </div>
++    </dl>
++
++    <Callout v-if="plan.leftover < 0" class="mt-4" variant="destructive">
++      {{ $t('debtPayoff.cashFlow.shortfall', { amount: formatBaseCurrency(-plan.leftover) }) }}
++    </Callout>
++    <Callout v-else-if="plan.extraPayment > plan.leftover" class="mt-4">
++      {{ $t('debtPayoff.cashFlow.aboveLeftover') }}
++    </Callout>
++  </section>
++</template>
+diff --git a/packages/frontend/src/pages/debt-payoff/components/payments-table.vue b/packages/frontend/src/pages/debt-payoff/components/payments-table.vue
+new file mode 100644
+index 0000000..35d0578
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/components/payments-table.vue
+@@ -0,0 +1,130 @@
++<script setup lang="ts">
++import AccountLogo from '@/components/common/account-logo.vue';
++import HintIcon from '@/components/common/hint-icon.vue';
++import { Button } from '@/components/lib/ui/button';
++import { Switch } from '@/components/lib/ui/switch';
++import { useFormatCurrency } from '@/composable/formatters';
++import { useAccountsStore } from '@/stores';
++import { ArrowDownIcon, ArrowUpIcon } from '@lucide/vue';
++import { sumBy } from 'lodash-es';
++import { storeToRefs } from 'pinia';
++import { computed } from 'vue';
++import { useI18n } from 'vue-i18n';
++
++import type { PlanRow, ResolvedPlan } from '../utils/resolve-plan';
++import { usePlanMonth } from '../utils/use-plan-month';
++
++const props = defineProps<{ plan: ResolvedPlan }>();
++const emit = defineEmits<{
++  toggle: [params: { accountId: string; isIncluded: boolean }];
++  move: [params: { accountId: string; by: -1 | 1 }];
++}>();
++
++const { t } = useI18n();
++const { formatBaseCurrency } = useFormatCurrency();
++const { formatPlanMonth } = usePlanMonth();
++const { accountsRecord } = storeToRefs(useAccountsStore());
++
++const isCustom = computed(() => props.plan.strategy === 'custom');
++const includedCount = computed(() => props.plan.rows.filter(({ isIncluded }) => isIncluded).length);
++const totals = computed(() => ({
++  balance: sumBy(props.plan.rows, ({ debt }) => debt.balance),
++  minimum: sumBy(props.plan.rows, 'minimum'),
++  extra: sumBy(props.plan.rows, 'extra'),
++}));
++
++const nameOf = ({ debt }: PlanRow) => accountsRecord.value[debt.accountId]?.name ?? '';
++const paidOff = ({ payoffMonth }: PlanRow) => (payoffMonth ? formatPlanMonth(payoffMonth) : t('debtPayoff.never'));
++</script>
++
++<template>
++  <section>
++    <h2 class="mb-3 text-lg font-semibold">{{ $t('debtPayoff.payments.title') }}</h2>
++    <div class="bg-card overflow-x-auto rounded-xl border">
++      <table class="w-full min-w-3xl text-sm">
++        <thead class="bg-table-header text-muted-foreground">
++          <tr class="[&>th]:px-4 [&>th]:py-2.5 [&>th]:font-medium [&>th]:whitespace-nowrap">
++            <th class="text-left">{{ $t('debtPayoff.payments.debt') }}</th>
++            <th class="text-right">{{ $t('debtPayoff.payments.balance') }}</th>
++            <th class="text-right">{{ $t('debtPayoff.payments.apr') }}</th>
++            <th class="text-right">{{ $t('debtPayoff.payments.minimum') }}</th>
++            <th class="text-right">{{ $t('debtPayoff.payments.extra') }}</th>
++            <th class="text-right">{{ $t('debtPayoff.payments.total') }}</th>
++            <th class="text-right">{{ $t('debtPayoff.payments.paidOff') }}</th>
++            <th>
++              <span class="flex items-center justify-end gap-1.5">
++                {{ $t('debtPayoff.payments.include') }}
++                <HintIcon :content="$t('debtPayoff.payments.includeHint')" />
++              </span>
++            </th>
++          </tr>
++        </thead>
++        <tbody class="divide-border divide-y">
++          <tr
++            v-for="(row, index) in plan.rows"
++            :key="row.debt.accountId"
++            class="[&>td]:px-4 [&>td]:py-3 [&>td]:text-right [&>td]:tabular-nums"
++          >
++            <td class="text-left!">
++              <div class="flex items-center gap-3">
++                <span v-if="isCustom" class="flex shrink-0">
++                  <Button
++                    variant="ghost"
++                    size="icon-sm"
++                    :disabled="!row.isIncluded || index === 0"
++                    :aria-label="$t('debtPayoff.payments.moveUp', { name: nameOf(row) })"
++                    @click="emit('move', { accountId: row.debt.accountId, by: -1 })"
++                  >
++                    <ArrowUpIcon class="size-4" />
++                  </Button>
++                  <Button
++                    variant="ghost"
++                    size="icon-sm"
++                    :disabled="!row.isIncluded || index === includedCount - 1"
++                    :aria-label="$t('debtPayoff.payments.moveDown', { name: nameOf(row) })"
++                    @click="emit('move', { accountId: row.debt.accountId, by: 1 })"
++                  >
++                    <ArrowDownIcon class="size-4" />
++                  </Button>
++                </span>
++                <AccountLogo
++                  v-if="accountsRecord[row.debt.accountId]"
++                  :account="accountsRecord[row.debt.accountId]!"
++                  class="size-8 shrink-0"
++                />
++                <span class="max-w-48 truncate font-medium">{{ nameOf(row) }}</span>
++              </div>
++            </td>
++            <td>{{ formatBaseCurrency(row.debt.balance) }}</td>
++            <td>{{ row.debt.apr }}%</td>
++            <td>{{ formatBaseCurrency(row.minimum) }}</td>
++            <td :class="row.extra > 0 ? 'text-success-text font-semibold' : 'text-muted-foreground'">
++              {{ row.extra > 0 ? formatBaseCurrency(row.extra) : '—' }}
++            </td>
++            <td class="font-medium">{{ formatBaseCurrency(row.minimum + row.extra) }}</td>
++            <td class="whitespace-nowrap">{{ paidOff(row) }}</td>
++            <td>
++              <Switch
++                :model-value="row.isIncluded"
++                :aria-label="$t('debtPayoff.payments.includeDebt', { name: nameOf(row) })"
++                @update:model-value="emit('toggle', { accountId: row.debt.accountId, isIncluded: $event })"
++              />
++            </td>
++          </tr>
++        </tbody>
++        <tfoot class="border-t font-semibold">
++          <tr class="[&>td]:px-4 [&>td]:py-3 [&>td]:text-right [&>td]:tabular-nums">
++            <td class="text-left!">{{ $t('debtPayoff.payments.totals') }}</td>
++            <td>{{ formatBaseCurrency(totals.balance) }}</td>
++            <td />
++            <td>{{ formatBaseCurrency(totals.minimum) }}</td>
++            <td>{{ formatBaseCurrency(totals.extra) }}</td>
++            <td>{{ formatBaseCurrency(totals.minimum + totals.extra) }}</td>
++            <td />
++            <td />
++          </tr>
++        </tfoot>
++      </table>
++    </div>
++  </section>
++</template>
+diff --git a/packages/frontend/src/pages/debt-payoff/components/schedule-table.vue b/packages/frontend/src/pages/debt-payoff/components/schedule-table.vue
+new file mode 100644
+index 0000000..fd327f2
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/components/schedule-table.vue
+@@ -0,0 +1,74 @@
++<script setup lang="ts">
++import { Button } from '@/components/lib/ui/button';
++import { useFormatCurrency } from '@/composable/formatters';
++import { useAccountsStore } from '@/stores';
++import { sumBy } from 'lodash-es';
++import { storeToRefs } from 'pinia';
++import { computed, ref } from 'vue';
++
++import type { ResolvedPlan } from '../utils/resolve-plan';
++import { usePlanMonth } from '../utils/use-plan-month';
++
++const COLLAPSED_MONTHS = 12;
++
++const props = defineProps<{ plan: ResolvedPlan }>();
++
++const { formatBaseCurrency } = useFormatCurrency();
++const { formatPlanMonth } = usePlanMonth();
++const { accountsRecord } = storeToRefs(useAccountsStore());
++
++const showAll = ref(false);
++const months = computed(() => {
++  const all = props.plan.plan.months;
++  return (showAll.value ? all : all.slice(0, COLLAPSED_MONTHS)).map((payments, index) => ({
++    label: formatPlanMonth(index + 1),
++    extraTo: payments
++      .filter(({ extra }) => extra > 0)
++      .map(({ accountId }) => accountsRecord.value[accountId]?.name ?? '')
++      .join(', '),
++    payment: sumBy(payments, ({ minimum, extra }) => minimum + extra),
++    interest: sumBy(payments, 'interest'),
++    balance: sumBy(payments, 'balance'),
++  }));
++});
++</script>
++
++<template>
++  <section>
++    <h2 class="mb-3 text-lg font-semibold">{{ $t('debtPayoff.schedule.title') }}</h2>
++    <div class="bg-card overflow-x-auto rounded-xl border">
++      <table class="w-full min-w-xl text-sm">
++        <thead class="bg-table-header text-muted-foreground">
++          <tr class="[&>th]:px-4 [&>th]:py-2.5 [&>th]:text-right [&>th]:font-medium [&>th]:whitespace-nowrap">
++            <th class="text-left!">{{ $t('debtPayoff.schedule.month') }}</th>
++            <th class="text-left!">{{ $t('debtPayoff.schedule.extraTo') }}</th>
++            <th>{{ $t('debtPayoff.schedule.payment') }}</th>
++            <th>{{ $t('debtPayoff.schedule.interest') }}</th>
++            <th>{{ $t('debtPayoff.schedule.balance') }}</th>
++          </tr>
++        </thead>
++        <tbody class="divide-border divide-y">
++          <tr
++            v-for="month in months"
++            :key="month.label"
++            class="[&>td]:px-4 [&>td]:py-2.5 [&>td]:text-right [&>td]:tabular-nums"
++          >
++            <td class="text-left! whitespace-nowrap">{{ month.label }}</td>
++            <td class="text-left!">{{ month.extraTo || '—' }}</td>
++            <td>{{ formatBaseCurrency(month.payment) }}</td>
++            <td>{{ formatBaseCurrency(month.interest) }}</td>
++            <td class="font-medium">{{ formatBaseCurrency(month.balance) }}</td>
++          </tr>
++        </tbody>
++      </table>
++    </div>
++    <Button
++      v-if="!showAll && plan.plan.months.length > COLLAPSED_MONTHS"
++      class="mt-3"
++      variant="ghost"
++      @click="showAll = true"
++    >
++      {{ $t('debtPayoff.schedule.showAll', { count: plan.plan.months.length }) }}
++    </Button>
++  </section>
++</template>
+diff --git a/packages/frontend/src/pages/debt-payoff/components/strategy-picker.vue b/packages/frontend/src/pages/debt-payoff/components/strategy-picker.vue
+new file mode 100644
+index 0000000..13e98a4
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/components/strategy-picker.vue
+@@ -0,0 +1,80 @@
++<script setup lang="ts">
++import { useFormatCurrency } from '@/composable/formatters';
++import { cn } from '@/lib/utils';
++import { DEBT_STRATEGIES, type DebtStrategy } from '@bt/shared/types';
++import { RadioGroupItem, RadioGroupRoot } from 'reka-ui';
++import { computed } from 'vue';
++import { useI18n } from 'vue-i18n';
++
++import { usePlanMonth } from '../utils/use-plan-month';
++import type { ResolvedPlan } from '../utils/resolve-plan';
++
++const props = defineProps<{ plan: ResolvedPlan }>();
++const emit = defineEmits<{ select: [strategy: DebtStrategy] }>();
++
++const { t } = useI18n();
++const { formatBaseCurrency } = useFormatCurrency();
++const { formatPlanMonth } = usePlanMonth();
++
++const options = computed(() =>
++  DEBT_STRATEGIES.map((strategy) => {
++    const { monthsToPayoff, totalInterest } = props.plan.plans[strategy];
++    return {
++      strategy,
++      debtFree: monthsToPayoff ? formatPlanMonth(monthsToPayoff) : t('debtPayoff.never'),
++      interest: monthsToPayoff ? formatBaseCurrency(totalInterest) : '—',
++    };
++  }),
++);
++
++const comparison = computed(() => {
++  const { plan, minimumsOnly } = props.plan;
++  if (!plan.monthsToPayoff) return null;
++  if (!minimumsOnly.monthsToPayoff) return t('debtPayoff.strategy.neverWithMinimums');
++  const months = minimumsOnly.monthsToPayoff - plan.monthsToPayoff;
++  if (months <= 0) return null;
++  return t(
++    'debtPayoff.strategy.saved',
++    { count: months, amount: formatBaseCurrency(minimumsOnly.totalInterest - plan.totalInterest) },
++    months,
++  );
++});
++</script>
++
++<template>
++  <section class="@container/strategy">
++    <h2 id="debt-strategy" class="mb-3 text-lg font-semibold">{{ $t('debtPayoff.strategy.title') }}</h2>
++    <RadioGroupRoot
++      :model-value="plan.strategy"
++      aria-labelledby="debt-strategy"
++      class="grid gap-3 @lg/strategy:grid-cols-2 @4xl/strategy:grid-cols-4"
++      @update:model-value="emit('select', $event as DebtStrategy)"
++    >
++      <RadioGroupItem
++        v-for="{ strategy, debtFree, interest } in options"
++        :key="strategy"
++        :value="strategy"
++        :class="
++          cn(
++            'bg-card focus-visible:ring-ring/25 flex flex-col rounded-xl border p-4 text-left text-sm focus-visible:ring-[3px] focus-visible:outline-hidden',
++            plan.strategy === strategy ? 'border-primary ring-primary ring-1' : 'hover:bg-hover cursor-pointer',
++          )
++        "
++      >
++        <span class="text-base font-medium">{{ $t(`debtPayoff.strategy.${strategy}.name`) }}</span>
++        <span class="text-muted-foreground mt-0.5 mb-4 flex-1">
++          {{ $t(`debtPayoff.strategy.${strategy}.description`) }}
++        </span>
++        <span class="flex justify-between gap-2">
++          <span class="text-muted-foreground">{{ $t('debtPayoff.strategy.debtFree') }}</span>
++          <span class="font-medium">{{ debtFree }}</span>
++        </span>
++        <span class="mt-1 flex justify-between gap-2">
++          <span class="text-muted-foreground">{{ $t('debtPayoff.strategy.interest') }}</span>
++          <span class="font-medium tabular-nums">{{ interest }}</span>
++        </span>
++      </RadioGroupItem>
++    </RadioGroupRoot>
++    <p v-if="comparison" class="text-success-text mt-3 text-sm font-medium">{{ comparison }}</p>
++  </section>
++</template>
+diff --git a/packages/frontend/src/pages/debt-payoff/index.vue b/packages/frontend/src/pages/debt-payoff/index.vue
+new file mode 100644
+index 0000000..a195068
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/index.vue
+@@ -0,0 +1,115 @@
++<script setup lang="ts">
++import PageWrapper from '@/components/common/page-wrapper.vue';
++import { Button } from '@/components/lib/ui/button';
++import { Callout } from '@/components/lib/ui/callout';
++import { useDebtPlanInputs } from '@/composable/data-queries/debts';
++import { useUserSettings } from '@/composable/data-queries/user-settings';
++import { ROUTES_NAMES } from '@/routes/constants';
++import { useAccountsStore } from '@/stores';
++import type { DebtPlanSettings } from '@bt/shared/types';
++import { CircleCheckIcon } from '@lucide/vue';
++import { storeToRefs } from 'pinia';
++import { computed, ref } from 'vue';
++
++import CashFlowCard from './components/cash-flow-card.vue';
++import PaymentsTable from './components/payments-table.vue';
++import ScheduleTable from './components/schedule-table.vue';
++import StrategyPicker from './components/strategy-picker.vue';
++import { resolvePlan } from './utils/resolve-plan';
++
++const { data: inputs, error, refetch } = useDebtPlanInputs();
++const { data: userSettings, patchAsync } = useUserSettings();
++const { accountsRecord, isAccountsFetched } = storeToRefs(useAccountsStore());
++
++// Applied at once and kept until the save lands, so the figures follow each edit.
++const unsaved = ref<DebtPlanSettings>({});
++const settings = computed<DebtPlanSettings>(() => ({ ...userSettings.value?.debtPlan, ...unsaved.value }));
++
++const update = async (patch: DebtPlanSettings) => {
++  unsaved.value = { ...unsaved.value, ...patch };
++  try {
++    await patchAsync({ debtPlan: patch });
++  } catch {
++    // `patchAsync` already told the user; the stored values come back below.
++  }
++  const rest = { ...unsaved.value };
++  for (const key of Object.keys(patch) as (keyof DebtPlanSettings)[]) {
++    // A newer edit of the same field is still being saved.
++    if (rest[key] === patch[key]) delete rest[key];
++  }
++  unsaved.value = rest;
++};
++
++const plan = computed(() =>
++  inputs.value && userSettings.value && isAccountsFetched.value
++    ? resolvePlan({ inputs: inputs.value, settings: settings.value })
++    : null,
++);
++
++const toggle = ({ accountId, isIncluded }: { accountId: string; isIncluded: boolean }) => {
++  const excluded = plan.value!.rows.filter((row) => !row.isIncluded).map(({ debt }) => debt.accountId as string);
++  update({
++    excludedAccountIds: isIncluded ? excluded.filter((id) => id !== accountId) : [...excluded, accountId],
++  });
++};
++
++const move = ({ accountId, by }: { accountId: string; by: -1 | 1 }) => {
++  const order = plan.value!.rows.filter((row) => row.isIncluded).map(({ debt }) => debt.accountId as string);
++  const from = order.indexOf(accountId);
++  [order[from], order[from + by]] = [order[from + by]!, order[from]!];
++  update({ customOrder: order });
++};
++
++const incomplete = computed(() =>
++  (inputs.value?.incomplete ?? []).flatMap(({ accountId, kind }) => {
++    const account = accountsRecord.value[accountId];
++    if (!account) return [];
++    const to =
++      kind === 'card'
++        ? { name: ROUTES_NAMES.creditCards }
++        : { name: ROUTES_NAMES.loanDetail, params: { id: accountId } };
++    return [{ accountId, kind, name: account.name, to }];
++  }),
++);
++</script>
++
++<template>
++  <PageWrapper>
++    <h1 class="mb-6 text-3xl font-semibold tracking-tight">{{ $t('debtPayoff.title') }}</h1>
++
++    <div v-if="error" class="py-12 text-center">
++      <p class="text-destructive-text mb-4">{{ $t('debtPayoff.loadError') }}</p>
++      <Button @click="refetch()">{{ $t('debtPayoff.tryAgain') }}</Button>
++    </div>
++
++    <div v-else-if="!plan || !inputs" class="grid gap-6">
++      <div class="bg-muted h-64 animate-pulse rounded-xl" />
++      <div class="bg-muted h-40 animate-pulse rounded-xl" />
++      <div class="bg-muted h-56 animate-pulse rounded-xl" />
++    </div>
++
++    <template v-else>
++      <Callout v-if="incomplete.length" class="mb-6" :title="$t('debtPayoff.incomplete.title')">
++        <ul class="grid gap-1">
++          <li v-for="item in incomplete" :key="item.accountId">
++            <RouterLink :to="item.to" class="font-medium underline">{{ item.name }}</RouterLink>
++            {{ $t(`debtPayoff.incomplete.${item.kind}`) }}
++          </li>
++        </ul>
++      </Callout>
++
++      <div v-if="plan.rows.length" class="grid grid-cols-1 gap-8">
++        <CashFlowCard :inputs="inputs" :plan="plan" :settings="settings" @update="update" />
++        <StrategyPicker :plan="plan" @select="update({ strategy: $event })" />
++        <PaymentsTable :plan="plan" @toggle="toggle" @move="move" />
++        <ScheduleTable v-if="plan.plan.months.length" :plan="plan" />
++      </div>
++
++      <div v-else-if="!incomplete.length" class="py-16 text-center">
++        <CircleCheckIcon class="text-success-text mx-auto mb-4 size-10" />
++        <h2 class="mb-2 text-xl font-semibold">{{ $t('debtPayoff.empty.title') }}</h2>
++        <p class="text-muted-foreground mx-auto max-w-md">{{ $t('debtPayoff.empty.description') }}</p>
++      </div>
++    </template>
++  </PageWrapper>
++</template>
+diff --git a/packages/frontend/src/pages/debt-payoff/utils/resolve-plan.test.ts b/packages/frontend/src/pages/debt-payoff/utils/resolve-plan.test.ts
+new file mode 100644
+index 0000000..11dc1f1
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/utils/resolve-plan.test.ts
+@@ -0,0 +1,77 @@
++import { type DebtPlanInputs, LOAN_TYPE, type PlanDebt, type RecordId } from '@bt/shared/types';
++import { describe, expect, it } from 'vitest';
++
++import { resolvePlan } from './resolve-plan';
++
++const debt = (overrides: Partial<PlanDebt> & { id: string }): PlanDebt => {
++  const { id, ...rest } = overrides;
++  return {
++    accountId: id as RecordId,
++    kind: 'loan',
++    loanType: LOAN_TYPE.personal,
++    balance: 1000,
++    apr: 10,
++    creditLimit: 0,
++    minimum: { type: 'fixed', amount: 50 },
++    plannedPayment: null,
++    ...rest,
++  };
++};
++
++const inputs: DebtPlanInputs = {
++  currencyCode: 'CAD',
++  decimals: 2,
++  debts: [
++    debt({ id: 'mortgage', loanType: LOAN_TYPE.mortgage, balance: 200_000, apr: 4, plannedPayment: 80 }),
++    debt({ id: 'pricey', balance: 3000, apr: 22 }),
++    debt({ id: 'small', balance: 400, apr: 5 }),
++  ],
++  incomplete: [],
++  cashFlow: {
++    monthlyIncome: 4000,
++    incomeSource: 'recurring',
++    monthlyBills: 1500,
++    everydaySpending: 2000,
++    monthsAveraged: 6,
++  },
++};
++
++const payments = (plan: ReturnType<typeof resolvePlan>) =>
++  plan.rows.map(({ debt: { accountId }, minimum, extra }) => [accountId, minimum, extra]);
++
++describe('resolvePlan', () => {
++  it('sends what is left after bills, spending and minimums to one debt', () => {
++    const plan = resolvePlan({ inputs, settings: {} });
++
++    // 4000 - 1500 - 2000 - (50 + 50 + 80 for the mortgage, at its planned payment)
++    expect(plan).toMatchObject({ strategy: 'avalanche', minimums: 180, leftover: 320, extraPayment: 320 });
++    expect(payments(plan)).toEqual([
++      ['pricey', 50, 320],
++      ['small', 50, 0],
++      ['mortgage', 80, 0],
++    ]);
++    expect(plan.plan.totalInterest).toBeLessThan(plan.minimumsOnly.totalInterest);
++  });
++
++  it('snowball pays the smallest first and spills over', () => {
++    expect(payments(resolvePlan({ inputs, settings: { strategy: 'snowball', extraPayment: 500 } }))).toEqual([
++      ['small', 50, 351.67],
++      ['pricey', 50, 148.33],
++      ['mortgage', 80, 0],
++    ]);
++  });
++
++  it('never plans a negative extra payment', () => {
++    expect(resolvePlan({ inputs, settings: { everydaySpending: 3000 } })).toMatchObject({
++      leftover: -680,
++      extraPayment: 0,
++    });
++  });
++
++  it('an empty exclusion list brings the mortgage in at its required payment', () => {
++    const plan = resolvePlan({ inputs, settings: { excludedAccountIds: [] } });
++
++    expect(plan.rows.every(({ isIncluded }) => isIncluded)).toBe(true);
++    expect(plan.minimums).toBe(150);
++  });
++});
+diff --git a/packages/frontend/src/pages/debt-payoff/utils/resolve-plan.ts b/packages/frontend/src/pages/debt-payoff/utils/resolve-plan.ts
+new file mode 100644
+index 0000000..62d94f0
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/utils/resolve-plan.ts
+@@ -0,0 +1,98 @@
++import { type PayoffPlan, buildPayoffPlan, orderDebts } from '@bt/shared/debt/payoff-plan';
++import {
++  DEBT_STRATEGIES,
++  DEFAULT_DEBT_STRATEGY,
++  type DebtPlanInputs,
++  type DebtPlanSettings,
++  type DebtStrategy,
++  LOAN_TYPE,
++  type PlanDebt,
++} from '@bt/shared/types';
++
++export interface PlanRow {
++  debt: PlanDebt;
++  isIncluded: boolean;
++  minimum: number;
++  extra: number;
++  /** Month the debt is gone, 1 for the current one; null when the plan doesn't cover or finish it. */
++  payoffMonth: number | null;
++}
++
++/** A debt left out of the plan keeps its planned payment, which can be above the required one. */
++const withRegularPayment = (debt: PlanDebt): PlanDebt =>
++  debt.minimum.type === 'fixed' && debt.plannedPayment !== null
++    ? { ...debt, minimum: { type: 'fixed', amount: Math.max(debt.minimum.amount, debt.plannedPayment) } }
++    : debt;
++
++const resolveExcludedIds = ({ debts, settings }: { debts: PlanDebt[]; settings: DebtPlanSettings }): string[] =>
++  settings.excludedAccountIds ??
++  debts.filter(({ loanType }) => loanType === LOAN_TYPE.mortgage).map(({ accountId }) => accountId);
++
++/** The whole page's figures from the server's inputs and the user's choices. Decimals in the base currency. */
++export const resolvePlan = ({ inputs, settings }: { inputs: DebtPlanInputs; settings: DebtPlanSettings }) => {
++  const { debts, decimals, cashFlow } = inputs;
++  const round = (amount: number) => Number(amount.toFixed(decimals));
++
++  const strategy = settings.strategy ?? DEFAULT_DEBT_STRATEGY;
++  const excludedIds = new Set(resolveExcludedIds({ debts, settings }));
++  const included = debts.filter(({ accountId }) => !excludedIds.has(accountId));
++  const excluded = debts.filter(({ accountId }) => excludedIds.has(accountId)).map(withRegularPayment);
++
++  const minimumsOnly = buildPayoffPlan({ debts: included, extraPayment: 0, rollOver: false, decimals });
++  const excludedPlan = buildPayoffPlan({ debts: excluded, extraPayment: 0, rollOver: false, decimals });
++  const minimums = round(
++    [...(minimumsOnly.months[0] ?? []), ...(excludedPlan.months[0] ?? [])].reduce(
++      (sum, { minimum }) => sum + minimum,
++      0,
++    ),
++  );
++
++  const everydaySpending = settings.everydaySpending ?? cashFlow.everydaySpending;
++  const leftover = round(cashFlow.monthlyIncome - cashFlow.monthlyBills - everydaySpending - minimums);
++  const extraPayment = settings.extraPayment ?? Math.max(0, leftover);
++
++  const plans = Object.fromEntries(
++    DEBT_STRATEGIES.map((option) => [
++      option,
++      buildPayoffPlan({
++        debts: orderDebts({ debts: included, strategy: option, customOrder: settings.customOrder }),
++        extraPayment,
++        decimals,
++      }),
++    ]),
++  ) as Record<DebtStrategy, PayoffPlan>;
++  const plan = plans[strategy];
++
++  const rowsOf = ({ list, from, isIncluded }: { list: PlanDebt[]; from: PayoffPlan; isIncluded: boolean }) =>
++    list.map((debt): PlanRow => {
++      const payment = from.months[0]?.find(({ accountId }) => accountId === debt.accountId);
++      return {
++        debt,
++        isIncluded,
++        minimum: payment?.minimum ?? 0,
++        extra: payment?.extra ?? 0,
++        payoffMonth: from.payoffMonth[debt.accountId] ?? null,
++      };
++    });
++
++  return {
++    strategy,
++    everydaySpending,
++    minimums,
++    leftover,
++    extraPayment,
++    plans,
++    plan,
++    minimumsOnly,
++    rows: [
++      ...rowsOf({
++        list: orderDebts({ debts: included, strategy, customOrder: settings.customOrder }),
++        from: plan,
++        isIncluded: true,
++      }),
++      ...rowsOf({ list: excluded, from: excludedPlan, isIncluded: false }),
++    ],
++  };
++};
++
++export type ResolvedPlan = ReturnType<typeof resolvePlan>;
+diff --git a/packages/frontend/src/pages/debt-payoff/utils/use-plan-month.ts b/packages/frontend/src/pages/debt-payoff/utils/use-plan-month.ts
+new file mode 100644
+index 0000000..1d26dda
+--- /dev/null
++++ b/packages/frontend/src/pages/debt-payoff/utils/use-plan-month.ts
+@@ -0,0 +1,9 @@
++import { useDateLocale } from '@/composable/use-date-locale';
++import { addMonths, startOfMonth } from 'date-fns';
++
++export const usePlanMonth = () => {
++  const { format } = useDateLocale();
++  /** Name of a plan month; 1 is the current one. */
++  const formatPlanMonth = (month: number) => format(addMonths(startOfMonth(new Date()), month - 1), 'MMM yyyy');
++  return { formatPlanMonth };
++};
+diff --git a/packages/frontend/src/routes/constants.ts b/packages/frontend/src/routes/constants.ts
+index 70d3bc0..9de9013 100644
+--- a/packages/frontend/src/routes/constants.ts
++++ b/packages/frontend/src/routes/constants.ts
+@@ -35,6 +35,8 @@ export const ROUTES_NAMES = Object.freeze({
+   analyticsTrendsComparison: `${ROUTER_LAYOUTS.dashboard}.analytics.trends-comparison`,
+   loans: `${ROUTER_LAYOUTS.dashboard}.loans`,
+   loanDetail: `${ROUTER_LAYOUTS.dashboard}.loan-detail`,
++  creditCards: `${ROUTER_LAYOUTS.dashboard}.credit-cards`,
++  debtPayoff: `${ROUTER_LAYOUTS.dashboard}.debt-payoff`,
+   investments: `${ROUTER_LAYOUTS.dashboard}.investments`,
+   investmentAccount: `${ROUTER_LAYOUTS.dashboard}.investment-account`,
+   portfolioDetail: `${ROUTER_LAYOUTS.dashboard}.portfolio-detail`,
+diff --git a/packages/frontend/src/routes/index.ts b/packages/frontend/src/routes/index.ts
+index 0c9f4c2..8a4d812 100644
+--- a/packages/frontend/src/routes/index.ts
++++ b/packages/frontend/src/routes/index.ts
+@@ -94,6 +94,18 @@ const routes: RouteRecordRaw[] = [
+         component: () => import('@/pages/loans/detail.vue'),
+         meta: { navItem: 'loans', i18nChunks: ['pages/loans', 'pages/transactions', 'pages/account'] },
+       },
++      {
++        path: '/credit-cards',
++        name: ROUTES_NAMES.creditCards,
++        component: () => import('@/pages/credit-cards/index.vue'),
++        meta: { navItem: 'creditCards', i18nChunks: ['pages/debts'] },
++      },
++      {
++        path: '/debt-payoff',
++        name: ROUTES_NAMES.debtPayoff,
++        component: () => import('@/pages/debt-payoff/index.vue'),
++        meta: { navItem: 'debtPayoff', i18nChunks: ['pages/debts'] },
++      },
+       {
+         path: '/investments',
+         name: ROUTES_NAMES.investments,
+diff --git a/packages/shared/src/debt/card-math.ts b/packages/shared/src/debt/card-math.ts
+new file mode 100644
+index 0000000..8cd79ed
+--- /dev/null
++++ b/packages/shared/src/debt/card-math.ts
+@@ -0,0 +1,78 @@
++import { type ACCOUNT_TYPES, CREDIT_BALANCE_STYLE } from '../types/accounts';
++
++const MONTHS_PER_YEAR = 12;
++
++/** One month of interest, in the same integer minor units as the balance. */
++export const monthlyInterest = ({ balance, apr }: { balance: number; apr: number }): number =>
++  Math.round((balance * apr) / 100 / MONTHS_PER_YEAR);
++
++/** The minimum payment on a card balance, in integer minor units; never more than the balance and its interest. */
++export const cardMinimum = ({
++  balance,
++  interest,
++  percent,
++  floor,
++  includesInterest,
++}: {
++  balance: number;
++  interest: number;
++  percent: number;
++  floor: number;
++  includesInterest: boolean;
++}): number => {
++  if (balance <= 0) return 0;
++  const base = Math.max(Math.round((balance * percent) / 100), floor);
++  return Math.min(base + (includesInterest ? interest : 0), balance + interest);
++};
++
++/**
++ * What is owed on a card, zero or more, read from its stored balance per `CREDIT_BALANCE_STYLE`.
++ * Works at any scale, as long as the balance and the limit share it.
++ */
++export const cardOwed = ({
++  balance,
++  creditLimit,
++  accountType,
++  includeCreditLimitInStats,
++}: {
++  balance: number;
++  creditLimit: number;
++  accountType: ACCOUNT_TYPES;
++  includeCreditLimitInStats: boolean;
++}): number => {
++  const style = CREDIT_BALANCE_STYLE[accountType];
++  if (style === 'limit-inclusive') return Math.max(creditLimit - balance, 0);
++  if (balance < 0) return -balance;
++  return style === 'user-setting' && includeCreditLimitInStats ? Math.max(creditLimit - balance, 0) : 0;
++};
++
++const pad = (value: number) => String(value).padStart(2, '0');
++
++/** `yyyy-MM-dd` of `day` in a month; `month` is zero-based and may run past December. */
++const dayInMonth = ({ year, month, day }: { year: number; month: number; day: number }): string => {
++  const first = new Date(Date.UTC(year, month, 1));
++  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
++  return `${first.getUTCFullYear()}-${pad(first.getUTCMonth() + 1)}-${pad(Math.min(day, lastDay))}`;
++};
++
++/** The last statement closed before `today` and the day its payment is due. All days are `yyyy-MM-dd`. */
++export const statementDates = ({
++  statementDay,
++  dueDay,
++  today,
++}: {
++  statementDay: number;
++  dueDay: number;
++  today: string;
++}): { closingDate: string; dueDate: string } => {
++  const [year, month] = today.split('-').map(Number) as [number, number];
++  const thisMonth = dayInMonth({ year, month: month - 1, day: statementDay });
++  // A statement that closes today still takes today's purchases.
++  const closingMonth = thisMonth < today ? month - 1 : month - 2;
++  const closingDate = dayInMonth({ year, month: closingMonth, day: statementDay });
++  const sameMonthDue = dayInMonth({ year, month: closingMonth, day: dueDay });
++  return {
++    closingDate,
++    dueDate: sameMonthDue > closingDate ? sameMonthDue : dayInMonth({ year, month: closingMonth + 1, day: dueDay }),
++  };
++};
+diff --git a/packages/shared/src/debt/payoff-plan.ts b/packages/shared/src/debt/payoff-plan.ts
+new file mode 100644
+index 0000000..ed7e588
+--- /dev/null
++++ b/packages/shared/src/debt/payoff-plan.ts
+@@ -0,0 +1,161 @@
++import type { DebtMinimumRule, DebtStrategy, PlanDebt } from '../types/debt-plan';
++import type { RecordId } from '../types/record-id';
++import { cardMinimum, monthlyInterest } from './card-math';
++
++/** A debt that isn't gone in 50 years counts as never paid off. */
++export const MAX_PLAN_MONTHS = 600;
++
++export interface PlanPayment {
++  accountId: RecordId;
++  /** The required payment. */
++  minimum: number;
++  /** Paid on top of it. */
++  extra: number;
++  interest: number;
++  /** Left after the payment. */
++  balance: number;
++}
++
++export interface PayoffPlan {
++  /** One entry a month, the current month first; each lists the debts still open in it, in the order given. */
++  months: PlanPayment[][];
++  /** Months until every debt is gone; null when that takes more than `MAX_PLAN_MONTHS`. */
++  monthsToPayoff: number | null;
++  /** Interest over `months`; only meaningful when `monthsToPayoff` is set. */
++  totalInterest: number;
++  /** The month each debt is gone, 1 for the current one; a debt that never is has no entry. */
++  payoffMonth: Record<RecordId, number>;
++}
++
++/** The debts in the order extra money goes to them. The order is fixed for the whole plan. */
++export const orderDebts = ({
++  debts,
++  strategy,
++  customOrder = [],
++}: {
++  debts: PlanDebt[];
++  strategy: DebtStrategy;
++  customOrder?: string[];
++}): PlanDebt[] => {
++  const byRate = (a: PlanDebt, b: PlanDebt) => b.apr - a.apr || a.balance - b.balance;
++  const usage = ({ balance, creditLimit }: PlanDebt) => (creditLimit > 0 ? balance / creditLimit : 0);
++  const position = ({ accountId }: PlanDebt) => {
++    const index = customOrder.indexOf(accountId);
++    return index === -1 ? customOrder.length : index;
++  };
++  const compare: Record<DebtStrategy, (a: PlanDebt, b: PlanDebt) => number> = {
++    avalanche: byRate,
++    snowball: (a, b) => a.balance - b.balance || b.apr - a.apr,
++    utilization: (a, b) => usage(b) - usage(a) || byRate(a, b),
++    custom: (a, b) => position(a) - position(b) || byRate(a, b),
++  };
++  return [...debts].sort(compare[strategy]);
++};
++
++/** In minor units. */
++const minimumPayment = ({
++  rule,
++  balance,
++  interest,
++  isFirstMonth,
++  toMinor,
++}: {
++  rule: DebtMinimumRule;
++  balance: number;
++  interest: number;
++  isFirstMonth: boolean;
++  toMinor: (amount: number) => number;
++}): number => {
++  switch (rule.type) {
++    case 'card':
++      if (isFirstMonth && rule.firstMonth !== null) return Math.min(toMinor(rule.firstMonth), balance + interest);
++      return cardMinimum({
++        balance,
++        interest,
++        percent: rule.percent,
++        floor: toMinor(rule.floor),
++        includesInterest: rule.includesInterest,
++      });
++    case 'fixed':
++      return Math.min(toMinor(rule.amount), balance + interest);
++    case 'fixedPrincipal':
++      return Math.min(toMinor(rule.principal), balance) + interest;
++  }
++};
++
++/**
++ * Month-by-month payoff. Every debt gets its minimum; `extraPayment` goes to the first debt in
++ * `debts` that is still open. The monthly total stays level: as minimums shrink and debts close,
++ * what they no longer take goes to the next debt too.
++ *
++ * Without `rollOver` only the minimums are paid. New card purchases are assumed to be paid in full.
++ */
++export const buildPayoffPlan = ({
++  debts,
++  extraPayment,
++  rollOver = true,
++  decimals,
++}: {
++  /** In paying order, from `orderDebts`. */
++  debts: PlanDebt[];
++  /** Decimal, a month. */
++  extraPayment: number;
++  rollOver?: boolean;
++  decimals: number;
++}): PayoffPlan => {
++  const scale = 10 ** decimals;
++  const toMinor = (amount: number) => Math.round(amount * scale);
++  const fromMinor = (minor: number) => minor / scale;
++
++  const open = debts
++    .map(({ accountId, apr, minimum: rule, balance }) => ({ accountId, apr, rule, balance: toMinor(balance) }))
++    .filter(({ balance }) => balance > 0);
++
++  const months: PlanPayment[][] = [];
++  const payoffMonth: Record<RecordId, number> = {};
++  let totalInterest = 0;
++  let levelTotal = 0;
++
++  while (open.some(({ balance }) => balance > 0) && months.length < MAX_PLAN_MONTHS) {
++    const isFirstMonth = months.length === 0;
++    const rows = open
++      .filter(({ balance }) => balance > 0)
++      .map((debt) => {
++        const interest = monthlyInterest({ balance: debt.balance, apr: debt.apr });
++        const minimum = minimumPayment({ rule: debt.rule, balance: debt.balance, interest, isFirstMonth, toMinor });
++        return { debt, interest, minimum, extra: 0 };
++      });
++
++    if (rollOver) {
++      const minimums = rows.reduce((sum, { minimum }) => sum + minimum, 0);
++      if (isFirstMonth) levelTotal = minimums + Math.max(0, toMinor(extraPayment));
++      let left = Math.max(0, levelTotal - minimums);
++      for (const row of rows) {
++        row.extra = Math.min(left, row.debt.balance + row.interest - row.minimum);
++        left -= row.extra;
++      }
++    }
++
++    months.push(
++      rows.map(({ debt, interest, minimum, extra }) => {
++        debt.balance += interest - minimum - extra;
++        totalInterest += interest;
++        if (debt.balance <= 0) payoffMonth[debt.accountId] = months.length + 1;
++        return {
++          accountId: debt.accountId,
++          minimum: fromMinor(minimum),
++          extra: fromMinor(extra),
++          interest: fromMinor(interest),
++          balance: fromMinor(debt.balance),
++        };
++      }),
++    );
++  }
++
++  return {
++    months,
++    monthsToPayoff: open.some(({ balance }) => balance > 0) ? null : months.length,
++    totalInterest: fromMinor(totalInterest),
++    payoffMonth,
++  };
++};
+diff --git a/packages/shared/src/types/credit-cards.ts b/packages/shared/src/types/credit-cards.ts
+new file mode 100644
+index 0000000..24ccafd
+--- /dev/null
++++ b/packages/shared/src/types/credit-cards.ts
+@@ -0,0 +1,64 @@
++import type { RecordId } from './record-id';
++
++export const CREDIT_CARD_LIMITS = {
++  /** APR as percent. */
++  apr: { min: 0, max: 99.9999 },
++  minPaymentPercent: { min: 0, max: 100 },
++} as const;
++
++/** Prefills the card form; every issuer sets its own. */
++export const DEFAULT_CARD_MIN_PAYMENT = { percent: 3, floor: 10 } as const;
++
++/** Terms of a credit card. Amounts are decimals in the card's currency. */
++export interface CreditCardTerms {
++  /** Day the statement closes, 1-31; a day past a month's end falls on its last day. */
++  statementDay: number;
++  /** Day the payment is due: the first one after the statement closes. */
++  dueDay: number;
++  /** Percent, e.g. 19.99. */
++  apr: number;
++  /** The minimum is the larger of this percent of the balance and `minPaymentFloor`. */
++  minPaymentPercent: number;
++  minPaymentFloor: number;
++  /** Adds the month's interest on top, as in "$10 plus interest". */
++  minPaymentIncludesInterest: boolean;
++}
++
++export type CreditCardStatementStatus = 'due' | 'minimum-paid' | 'paid' | 'overdue';
++
++/** The last closed statement. Amounts are decimals in the card's currency. */
++export interface CreditCardStatement {
++  /** `yyyy-MM-dd` */
++  closingDate: string;
++  /** `yyyy-MM-dd` */
++  dueDate: string;
++  balance: number;
++  /** Payments and other credits since the statement closed. */
++  paidSince: number;
++  remaining: number;
++  minimum: number;
++  minimumRemaining: number;
++  /** The minimum was typed in from the statement instead of calculated. */
++  isMinimumManual: boolean;
++  status: CreditCardStatementStatus;
++}
++
++export interface CreditCardApiResponse {
++  accountId: RecordId;
++  currencyCode: string;
++  /** What is owed now, zero or more. */
++  owed: number;
++  creditLimit: number;
++  /** Percent of the limit in use; null without a limit. */
++  utilization: number | null;
++  /** Null until the user adds the card's terms. */
++  terms: CreditCardTerms | null;
++  statement: CreditCardStatement | null;
++  /** Base-currency counterparts, for totals. */
++  ref: { owed: number; creditLimit: number; statementRemaining: number; minimumRemaining: number };
++}
++
++export interface UpsertCreditCardPayload extends CreditCardTerms {
++  /** The minimum printed on the current statement; null goes back to the calculated one. Omit to keep. */
++  statementMinimum?: number | null;
++}
+diff --git a/packages/shared/src/types/debt-plan.ts b/packages/shared/src/types/debt-plan.ts
+new file mode 100644
+index 0000000..e8b156d
+--- /dev/null
++++ b/packages/shared/src/types/debt-plan.ts
+@@ -0,0 +1,73 @@
++import type { LOAN_TYPE } from './loans';
++import type { RecordId } from './record-id';
++
++/**
++ * Order in which extra money goes to debts.
++ * `avalanche`: highest APR first. `snowball`: smallest balance first.
++ * `utilization`: the card closest to its limit first. `custom`: the user's own order.
++ */
++export const DEBT_STRATEGIES = ['avalanche', 'snowball', 'utilization', 'custom'] as const;
++export type DebtStrategy = (typeof DEBT_STRATEGIES)[number];
++export const DEFAULT_DEBT_STRATEGY: DebtStrategy = 'avalanche';
++
++export const DEBT_PLAN_MAX_DEBTS = 200;
++
++/** Stored in user settings. Amounts are decimals in the base currency. */
++export interface DebtPlanSettings {
++  strategy?: DebtStrategy;
++  /** Account ids, first paid first. Debts missing from it come last. */
++  customOrder?: string[];
++  /** Debts that only get their regular payment. Unset leaves out mortgages. */
++  excludedAccountIds?: string[];
++  /** Monthly spending besides bills. Null or unset uses the average of past months. */
++  everydaySpending?: number | null;
++  /** Monthly extra payment. Null or unset uses the expected leftover cash. */
++  extraPayment?: number | null;
++}
++
++/** How a debt's required monthly payment is worked out. */
++export type DebtMinimumRule =
++  | {
++      type: 'card';
++      percent: number;
++      floor: number;
++      includesInterest: boolean;
++      /** What the current statement still asks for; null calculates it from the balance. */
++      firstMonth: number | null;
++    }
++  | { type: 'fixed'; amount: number }
++  | { type: 'fixedPrincipal'; principal: number };
++
++/** A debt as the payoff plan reads it. Amounts are decimals in the base currency. */
++export interface PlanDebt {
++  accountId: RecordId;
++  kind: 'card' | 'loan';
++  loanType: LOAN_TYPE | null;
++  balance: number;
++  apr: number;
++  /** Zero for a loan. */
++  creditLimit: number;
++  minimum: DebtMinimumRule;
++  /** The loan's planned payment. A debt left out of the plan keeps being paid this much. */
++  plannedPayment: number | null;
++}
++
++export interface DebtPlanInputs {
++  currencyCode: string;
++  /** Decimals of `currencyCode`: the plan rounds to them. */
++  decimals: number;
++  debts: PlanDebt[];
++  /** Debts the plan can't count yet: a card without terms or a loan without a payment. */
++  incomplete: { accountId: RecordId; kind: PlanDebt['kind']; balance: number }[];
++  cashFlow: {
++    monthlyIncome: number;
++    /** `recurring`: the active recurring income. `average`: what past months brought in. */
++    incomeSource: 'recurring' | 'average';
++    /** Active recurring expenses, without loans. */
++    monthlyBills: number;
++    /** Average monthly spending besides bills and loan payments. */
++    everydaySpending: number;
++    /** Full months the averages cover; zero when there is no history. */
++    monthsAveraged: number;
++  };
++}
+diff --git a/packages/shared/src/types/index.ts b/packages/shared/src/types/index.ts
+index c076e52..8fc59d0 100644
+--- a/packages/shared/src/types/index.ts
++++ b/packages/shared/src/types/index.ts
+@@ -23,6 +23,8 @@ export * from './goals';
+ export * from './subscriptions';
+ export * from './calendar';
+ export * from './loans';
++export * from './credit-cards';
++export * from './debt-plan';
+ export * from './vehicles';
+ export * from './investments';
+ export * from './watchlist';
+diff --git a/packages/shared/src/types/user-settings.ts b/packages/shared/src/types/user-settings.ts
+index 2e85e58..2975ffb 100644
+--- a/packages/shared/src/types/user-settings.ts
++++ b/packages/shared/src/types/user-settings.ts
+@@ -73,6 +73,8 @@ export interface SidebarNavConfig {
+   dashboard?: boolean;
+   accountsList?: boolean;
+   loans?: boolean;
++  creditCards?: boolean;
++  debtPayoff?: boolean;
+   investments?: boolean;
+   venture?: boolean;
+   transactionsList?: boolean;

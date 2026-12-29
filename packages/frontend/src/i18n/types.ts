@@ -31,6 +31,7 @@ const I18N_CHUNKS = [
   'pages/analytics',
   'pages/investments',
   'pages/loans',
+  'pages/debts',
   'pages/portfolio-detail',
   'pages/venture',
   'pages/import-csv',
