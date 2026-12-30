@@ -22,8 +22,9 @@
       "limit": "Limit",
       "used": "{percent}% used",
       "statement": "Statement left",
-      "ofStatement": "of {amount}",
-      "minimum": "Minimum left",
+      "ofStatement": "of {amount} on {date}",
+      "minimum": "Minimum payment",
+      "minimumLeft": "{amount} left",
       "due": "Due",
       "apr": "APR"
     },

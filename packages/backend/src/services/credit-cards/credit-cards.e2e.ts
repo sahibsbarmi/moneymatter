@@ -1,4 +1,4 @@
-import { ACCOUNT_CATEGORIES, type RecordId, TRANSACTION_TYPES } from '@bt/shared/types';
+import { ACCOUNT_CATEGORIES, type RecordId, TRANSACTION_TYPES, asDecimal } from '@bt/shared/types';
 import { generateRandomRecordId } from '@common/lib/record-id-helpers';
 import { describe, expect, it } from '@jest/globals';
 import { ERROR_CODES } from '@js/errors';
@@ -151,6 +151,23 @@ describe('Credit cards', () => {
     });
     const card = await helpers.upsertCreditCard({ accountId: paidInFull.id, payload: terms, raw: true });
     expect(card.statement).toMatchObject({ balance: 300, paidSince: 0, minimum: 10 });
+  });
+
+  it('counts a balance corrected after the close on the statement', async () => {
+    const account = await helpers.createCreditCardAccount({ initialBalance: 0 });
+    const payload = { ...closedFiveDaysAgo(), apr: 21.99, interestMethod: 'monthly', minPaymentIncludesInterest: true };
+    const empty = await helpers.upsertCreditCard({ accountId: account.id, payload, raw: true });
+    expect(empty.statement).toMatchObject({ balance: 0, minimum: 0 });
+
+    await helpers.balanceAdjustment({ id: account.id, payload: { targetBalance: asDecimal(-10_947) }, raw: true });
+    const [corrected] = await helpers.getCreditCards({ raw: true });
+    expect(corrected).toMatchObject({ owed: 10_947, statement: { balance: 10_947, paidSince: 0, minimum: 210.6 } });
+
+    // A real purchase after the close still stays off the statement, and lowering the balance isn't a payment.
+    await addTransaction({ accountId: account.id, amount: 53, transactionType: TRANSACTION_TYPES.expense, daysAgo: 1 });
+    await helpers.balanceAdjustment({ id: account.id, payload: { targetBalance: asDecimal(-5053) }, raw: true });
+    const [lowered] = await helpers.getCreditCards({ raw: true });
+    expect(lowered).toMatchObject({ owed: 5053, statement: { balance: 5000, paidSince: 0 } });
   });
 
   it('rejects bad terms, other accounts and unknown ones', async () => {

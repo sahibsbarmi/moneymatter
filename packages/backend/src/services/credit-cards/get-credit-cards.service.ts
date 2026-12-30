@@ -2,6 +2,7 @@ import { cardMinimum, cardOwed, dailyInterest, monthlyInterest, statementDates }
 import {
   ACCOUNT_CATEGORIES,
   ACCOUNT_STATUSES,
+  ACCOUNT_TYPES,
   type CardInterestMethod,
   type CreditCardApiResponse,
   type CreditCardStatement,
@@ -59,7 +60,8 @@ const readStatement = async ({
   owedAt: (balance: number) => number;
 }): Promise<{ balance: number; interest: number; paidSince: number }> => {
   const firstDay = addUtcDays({ date: previousClosingDate, days: 1 });
-  const [[inputs], credits] = await Promise.all([
+  const fromFirstDay = { [Op.gte]: zonedDayStart({ day: firstDay, timezone }) };
+  const [[inputs], credits, corrections] = await Promise.all([
     loadForecastInputs({ userId: account.userId, accounts: [account], from: firstDay, to: today, today, timezone }),
     findTransactions({
       planned: 'exclude',
@@ -70,15 +72,42 @@ const readStatement = async ({
       where: {
         accountId: account.id,
         transactionType: TRANSACTION_TYPES.income,
-        time: { [Op.gte]: zonedDayStart({ day: firstDay, timezone }) },
+        time: fromFirstDay,
       },
       attributes: ['amount', 'time'],
     }),
+    // A bank account's corrections don't move its balance.
+    account.type === ACCOUNT_TYPES.system
+      ? findTransactions({
+          planned: 'exclude',
+          access: { accountOwner: account.userId },
+          balanceAdjustments: 'include',
+          transfers: 'include',
+          completeness: 'all',
+          where: {
+            accountId: account.id,
+            externalData: { [Op.contains]: { balanceAdjustment: true } },
+            time: fromFirstDay,
+          },
+          attributes: ['amount', 'time', 'transactionType'],
+        })
+      : [],
   ]);
   const { anchor, posted } = inputs!;
 
+  // A corrected balance is what the card should have shown all along, so it counts for earlier days too.
+  const moves = [
+    ...posted,
+    ...corrections.map(({ amount, time, transactionType }) => {
+      const minor: number = amount.toMinorUnits({ decimals });
+      return {
+        day: toZonedDateString({ date: time, timezone }),
+        minor: transactionType === TRANSACTION_TYPES.income ? -minor : minor,
+      };
+    }),
+  ];
   const owedOn = (day: string) =>
-    owedAt(posted.reduce((balance, item) => (item.day > day ? balance - item.minor : balance), anchor));
+    owedAt(moves.reduce((balance, item) => (item.day > day ? balance - item.minor : balance), anchor));
   const isAfterClose = ({ time }: { time: Date }) => toZonedDateString({ date: time, timezone }) > closingDate;
   const sumCredits = (rows: typeof credits): number =>
     Money.sum(rows.map(({ amount }) => amount)).toMinorUnits({ decimals });

@@ -22,8 +22,9 @@
       "limit": "Ліміт",
       "used": "використано {percent}%",
       "statement": "Залишок за випискою",
-      "ofStatement": "із {amount}",
-      "minimum": "Залишок мінімуму",
+      "ofStatement": "із {amount} на {date}",
+      "minimum": "Мінімальний платіж",
+      "minimumLeft": "залишилося {amount}",
       "due": "Сплатити до",
       "apr": "Річна ставка"
     },

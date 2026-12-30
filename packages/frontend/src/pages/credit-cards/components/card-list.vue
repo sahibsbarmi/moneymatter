@@ -78,11 +78,25 @@ const STATUS_CLASS: Record<CreditCardStatementStatus, string> = {
           <template v-if="card.statement && card.terms">
             <td class="text-right">
               {{ money({ amount: card.statement.remaining, card }) }}
-              <div v-if="card.statement.paidSince > 0" class="text-muted-foreground text-xs">
-                {{ $t('creditCards.table.ofStatement', { amount: money({ amount: card.statement.balance, card }) }) }}
+              <div class="text-muted-foreground text-xs whitespace-nowrap">
+                {{
+                  $t('creditCards.table.ofStatement', {
+                    amount: money({ amount: card.statement.balance, card }),
+                    date: day(card.statement.closingDate),
+                  })
+                }}
               </div>
             </td>
-            <td class="text-right">{{ money({ amount: card.statement.minimumRemaining, card }) }}</td>
+            <td class="text-right">
+              {{ money({ amount: card.statement.minimum, card }) }}
+              <div v-if="card.statement.paidSince > 0" class="text-muted-foreground text-xs whitespace-nowrap">
+                {{
+                  $t('creditCards.table.minimumLeft', {
+                    amount: money({ amount: card.statement.minimumRemaining, card }),
+                  })
+                }}
+              </div>
+            </td>
             <td class="text-right whitespace-nowrap">
               {{ day(card.statement.dueDate) }}
               <div class="text-xs" :class="STATUS_CLASS[card.statement.status]">
