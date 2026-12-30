@@ -7,7 +7,7 @@ export const CREDIT_CARD_LIMITS = {
 } as const;
 
 /** Prefills the card form; every issuer sets its own. The usual one in Canada is $10 plus interest. */
-export const DEFAULT_CARD_MIN_PAYMENT = { percent: 3, floor: 10 } as const;
+export const DEFAULT_CARD_MIN_PAYMENT = { percent: 0, floor: 10 } as const;
 
 /**
  * How the issuer charges interest. `daily`: on the balance of each day.
@@ -26,10 +26,10 @@ export interface CreditCardTerms {
   /** Percent, e.g. 19.99. */
   apr: number;
   interestMethod: CardInterestMethod;
-  /** The minimum is the larger of this percent of the balance and `minPaymentFloor`, unless interest is included. */
+  /** The minimum is the larger of this percent of the balance and `minPaymentFloor`. Zero uses the floor alone. */
   minPaymentPercent: number;
   minPaymentFloor: number;
-  /** The minimum is `minPaymentFloor` plus the statement's interest, and `minPaymentPercent` is unused. */
+  /** Adds the statement's interest on top, worked out by `interestMethod`. */
   minPaymentIncludesInterest: boolean;
 }
 

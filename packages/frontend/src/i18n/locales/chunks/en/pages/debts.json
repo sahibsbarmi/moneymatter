@@ -42,22 +42,22 @@
       "minimumTitle": "Minimum payment",
       "minPercent": "Percent of balance",
       "minFloor": "Fixed amount",
-      "method": {
-        "interest": "Fixed + interest",
-        "percent": "Percent"
-      },
-      "methodHint": {
-        "interest": "The usual rule in Canada outside Quebec, often $10 plus interest.",
-        "percent": "The larger of the two. In Quebec it's 5% of the balance."
-      },
-      "interestTitle": "Interest charged",
-      "interestMethod": {
+      "interestTitle": "Interest added to the minimum",
+      "interest": {
+        "none": "None",
         "daily": "Daily",
         "monthly": "Monthly"
       },
       "interestHint": {
+        "none": "The minimum doesn't depend on the APR. Quebec cards usually work this way, at 5%.",
         "daily": "On your balance each day. Needs all of the card's transactions, with the right dates.",
         "monthly": "One twelfth of the APR on the statement balance."
+      },
+      "rule": {
+        "fixed": "Minimum = {amount}",
+        "fixedPlusInterest": "Minimum = {amount} + interest",
+        "larger": "Minimum = the larger of {amount} or {percent}% of the balance",
+        "largerPlusInterest": "Minimum = the larger of {amount} or {percent}% of the balance, + interest"
       },
       "statementMinimum": "Minimum on the {date} statement",
       "calculated": "Calculated",

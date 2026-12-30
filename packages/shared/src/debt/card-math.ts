@@ -12,9 +12,8 @@ export const dailyInterest = ({ dailyOwed, apr }: { dailyOwed: number[]; apr: nu
   Math.round((dailyOwed.reduce((sum, owed) => sum + owed, 0) * apr) / 100 / DAYS_PER_YEAR);
 
 /**
- * The minimum payment on a card balance: `floor` plus the interest with `includesInterest`,
- * otherwise the larger of `floor` and `percent` of the balance. In integer minor units, and
- * never more than the balance and its interest.
+ * The minimum payment on a card balance: the larger of `floor` and `percent` of the balance, plus the
+ * interest with `includesInterest`. In integer minor units, and never more than the balance and its interest.
  */
 export const cardMinimum = ({
   balance,
@@ -30,8 +29,8 @@ export const cardMinimum = ({
   includesInterest: boolean;
 }): number => {
   if (balance <= 0) return 0;
-  const minimum = includesInterest ? floor + interest : Math.max(Math.round((balance * percent) / 100), floor);
-  return Math.min(minimum, balance + interest);
+  const base = Math.max(Math.round((balance * percent) / 100), floor);
+  return Math.min(base + (includesInterest ? interest : 0), balance + interest);
 };
 
 /**

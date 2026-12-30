@@ -114,7 +114,7 @@ describe('Credit cards', () => {
   });
 
   it('asks for the fixed amount plus the interest the statement charged', async () => {
-    const terms = { ...closedFiveDaysAgo(), minPaymentIncludesInterest: true };
+    const terms = { ...closedFiveDaysAgo(), minPaymentPercent: 0, minPaymentIncludesInterest: true };
     const carried = await helpers.createCreditCardAccount({ initialBalance: -1000 });
     await addTransaction({
       accountId: carried.id,
@@ -155,7 +155,13 @@ describe('Credit cards', () => {
 
   it('counts a balance corrected after the close on the statement', async () => {
     const account = await helpers.createCreditCardAccount({ initialBalance: 0 });
-    const payload = { ...closedFiveDaysAgo(), apr: 21.99, interestMethod: 'monthly', minPaymentIncludesInterest: true };
+    const payload = {
+      ...closedFiveDaysAgo(),
+      apr: 21.99,
+      interestMethod: 'monthly',
+      minPaymentPercent: 0,
+      minPaymentIncludesInterest: true,
+    };
     const empty = await helpers.upsertCreditCard({ accountId: account.id, payload, raw: true });
     expect(empty.statement).toMatchObject({ balance: 0, minimum: 0 });
 

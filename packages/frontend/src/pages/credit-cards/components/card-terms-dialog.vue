@@ -7,6 +7,7 @@ import { PillTabs } from '@/components/lib/ui/pill-tabs';
 import { useNotificationCenter } from '@/components/notification-center';
 import { useFormValidation } from '@/composable';
 import { useUpsertCreditCard } from '@/composable/data-queries/debts';
+import { useFormatCurrency } from '@/composable/formatters';
 import { useDateLocale } from '@/composable/use-date-locale';
 import { getCurrencyDecimals } from '@/js/helpers/currency-decimals';
 import {
@@ -25,13 +26,14 @@ import { useI18n } from 'vue-i18n';
 const FORM_ID = 'card-terms-form';
 const LAST_DAY = 31;
 
-type MinimumMethod = 'interest' | 'percent';
+type AddedInterest = CardInterestMethod | 'none';
 
 const props = defineProps<{ card: CreditCardApiResponse; name: string }>();
 const open = defineModel<boolean>('open', { required: true });
 
 const { t } = useI18n();
 const { format } = useDateLocale();
+const { formatAmountByCurrencyCode } = useFormatCurrency();
 const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
 const { mutateAsync, isPending } = useUpsertCreditCard();
 
@@ -43,23 +45,34 @@ const buildForm = () => {
     statementDay: terms?.statementDay ?? (null as number | null),
     dueDay: terms?.dueDay ?? (null as number | null),
     apr: terms?.apr ?? (null as number | null),
-    interestMethod: terms?.interestMethod ?? DEFAULT_CARD_INTEREST_METHOD,
-    minPaymentPercent: (terms?.minPaymentPercent || DEFAULT_CARD_MIN_PAYMENT.percent) as number | null,
+    minPaymentPercent: (terms?.minPaymentPercent ?? DEFAULT_CARD_MIN_PAYMENT.percent) as number | null,
     minPaymentFloor: (terms?.minPaymentFloor ?? DEFAULT_CARD_MIN_PAYMENT.floor) as number | null,
-    method: ((terms?.minPaymentIncludesInterest ?? true) ? 'interest' : 'percent') as MinimumMethod,
+    interest: (terms?.minPaymentIncludesInterest === false
+      ? 'none'
+      : (terms?.interestMethod ?? DEFAULT_CARD_INTEREST_METHOD)) as AddedInterest,
     statementMinimum: statement?.isMinimumManual ? statement.minimum : (null as number | null),
   };
 };
 const form = reactive(buildForm());
 
-const methods = computed(() => [
-  { value: 'interest', label: t('creditCards.form.method.interest') },
-  { value: 'percent', label: t('creditCards.form.method.percent') },
-]);
-
-const interestMethods = computed(() =>
-  CARD_INTEREST_METHODS.map((value) => ({ value, label: t(`creditCards.form.interestMethod.${value}`) })),
+const interestOptions = computed(() =>
+  (['none', ...CARD_INTEREST_METHODS] as const).map((value) => ({
+    value,
+    label: t(`creditCards.form.interest.${value}`),
+  })),
 );
+
+// Spells the rule out, so it can be checked against the card's agreement.
+const rule = computed(() => {
+  const base = form.minPaymentPercent ? 'larger' : 'fixed';
+  return t(`creditCards.form.rule.${base}${form.interest === 'none' ? '' : 'PlusInterest'}`, {
+    amount: formatAmountByCurrencyCode({
+      amount: form.minPaymentFloor ?? 0,
+      currencyCode: props.card.currencyCode,
+    }),
+    percent: form.minPaymentPercent ?? 0,
+  });
+});
 
 const day = { required, integer, between: between(1, LAST_DAY) };
 const rules = {
@@ -68,7 +81,6 @@ const rules = {
     dueDay: day,
     apr: { required, between: between(CREDIT_CARD_LIMITS.apr.min, CREDIT_CARD_LIMITS.apr.max) },
     minPaymentPercent: {
-      required,
       between: between(CREDIT_CARD_LIMITS.minPaymentPercent.min, CREDIT_CARD_LIMITS.minPaymentPercent.max),
     },
     minPaymentFloor: { required, minValue: minValue(0) },
@@ -106,10 +118,10 @@ const submit = async () => {
       statementDay: form.statementDay!,
       dueDay: form.dueDay!,
       apr: form.apr!,
-      interestMethod: form.interestMethod,
-      minPaymentPercent: form.minPaymentPercent!,
+      interestMethod: form.interest === 'none' ? DEFAULT_CARD_INTEREST_METHOD : form.interest,
+      minPaymentPercent: form.minPaymentPercent ?? 0,
       minPaymentFloor: form.minPaymentFloor!,
-      minPaymentIncludesInterest: form.method === 'interest',
+      minPaymentIncludesInterest: form.interest !== 'none',
       statementMinimum: form.statementMinimum,
     });
     addSuccessNotification(t('creditCards.form.saved'));
@@ -164,27 +176,7 @@ const submit = async () => {
 
       <fieldset class="grid gap-3">
         <legend class="mb-3 text-sm font-medium">{{ $t('creditCards.form.minimumTitle') }}</legend>
-        <PillTabs
-          :model-value="form.method"
-          :items="methods"
-          full-width
-          @update:model-value="form.method = $event as MinimumMethod"
-        />
-        <p class="text-muted-foreground text-sm">{{ $t(`creditCards.form.methodHint.${form.method}`) }}</p>
         <div class="grid grid-cols-2 items-start gap-4">
-          <InputField
-            v-if="form.method === 'percent'"
-            v-model="form.minPaymentPercent"
-            type="number"
-            only-positive
-            :decimals="4"
-            :label="$t('creditCards.form.minPercent')"
-            placeholder="3"
-            :error-message="getFieldErrorMessage('form.minPaymentPercent')"
-            @blur="touchField('form.minPaymentPercent')"
-          >
-            <template #iconTrailing><span class="text-muted-foreground text-sm">%</span></template>
-          </InputField>
           <InputField
             v-model="form.minPaymentFloor"
             type="number"
@@ -198,20 +190,31 @@ const submit = async () => {
           >
             <template #iconTrailing><CurrencyChip :code="card.currencyCode" /></template>
           </InputField>
+          <InputField
+            v-model="form.minPaymentPercent"
+            type="number"
+            only-positive
+            :decimals="4"
+            :label="$t('creditCards.form.minPercent')"
+            placeholder="0"
+            :error-message="getFieldErrorMessage('form.minPaymentPercent')"
+            @blur="touchField('form.minPaymentPercent')"
+          >
+            <template #iconTrailing><span class="text-muted-foreground text-sm">%</span></template>
+          </InputField>
         </div>
 
-        <template v-if="form.method === 'interest'">
-          <p class="mt-2 text-sm font-medium">{{ $t('creditCards.form.interestTitle') }}</p>
+        <div class="grid gap-2">
+          <p class="text-sm font-medium">{{ $t('creditCards.form.interestTitle') }}</p>
           <PillTabs
-            :model-value="form.interestMethod"
-            :items="interestMethods"
+            :model-value="form.interest"
+            :items="interestOptions"
             full-width
-            @update:model-value="form.interestMethod = $event as CardInterestMethod"
+            @update:model-value="form.interest = $event as AddedInterest"
           />
-          <p class="text-muted-foreground text-sm">
-            {{ $t(`creditCards.form.interestHint.${form.interestMethod}`) }}
-          </p>
-        </template>
+          <p class="text-muted-foreground text-sm">{{ $t(`creditCards.form.interestHint.${form.interest}`) }}</p>
+        </div>
+        <p class="bg-muted rounded-md px-3 py-2 text-sm font-medium">{{ rule }}</p>
       </fieldset>
 
       <InputField
