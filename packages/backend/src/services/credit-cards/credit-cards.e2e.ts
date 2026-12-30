@@ -3,7 +3,7 @@ import { generateRandomRecordId } from '@common/lib/record-id-helpers';
 import { describe, expect, it } from '@jest/globals';
 import { ERROR_CODES } from '@js/errors';
 import * as helpers from '@tests/helpers';
-import { subDays } from 'date-fns';
+import { differenceInCalendarDays, parseISO, subDays, subMonths } from 'date-fns';
 
 /** Terms whose last statement closed five days ago. */
 const closedFiveDaysAgo = () => {
@@ -113,12 +113,59 @@ describe('Credit cards', () => {
     expect(paid).toMatchObject({ owed: 80, statement: { remaining: 0, status: 'paid' } });
   });
 
+  it('asks for the fixed amount plus the interest the statement charged', async () => {
+    const terms = { ...closedFiveDaysAgo(), minPaymentIncludesInterest: true };
+    const carried = await helpers.createCreditCardAccount({ initialBalance: -1000 });
+    await addTransaction({
+      accountId: carried.id,
+      amount: 200,
+      transactionType: TRANSACTION_TYPES.expense,
+      daysAgo: 10,
+    });
+    const monthly = await helpers.upsertCreditCard({
+      accountId: carried.id,
+      payload: { ...terms, interestMethod: 'monthly' },
+      raw: true,
+    });
+    // 1200 at 20% a year is 20 a month.
+    expect(monthly.statement).toMatchObject({ balance: 1200, minimum: 30 });
+
+    const daily = await helpers.upsertCreditCard({ accountId: carried.id, payload: terms, raw: true });
+    const closing = parseISO(daily.statement!.closingDate);
+    const days = differenceInCalendarDays(closing, subMonths(closing, 1));
+    // 1000 every day, plus 200 more from the purchase to the close, both days counted.
+    expect(daily.statement!.minimum).toBeCloseTo(10 + ((1000 * days + 200 * 6) * 0.2) / 365, 2);
+
+    const paidInFull = await helpers.createCreditCardAccount({ name: 'Paid in full', initialBalance: -500 });
+    await addTransaction({
+      accountId: paidInFull.id,
+      amount: 500,
+      transactionType: TRANSACTION_TYPES.income,
+      daysAgo: 8,
+    });
+    await addTransaction({
+      accountId: paidInFull.id,
+      amount: 300,
+      transactionType: TRANSACTION_TYPES.expense,
+      daysAgo: 7,
+    });
+    const card = await helpers.upsertCreditCard({ accountId: paidInFull.id, payload: terms, raw: true });
+    expect(card.statement).toMatchObject({ balance: 300, paidSince: 0, minimum: 10 });
+  });
+
   it('rejects bad terms, other accounts and unknown ones', async () => {
     const card = await helpers.createCreditCardAccount();
     const cash = await helpers.createAccount({ raw: true });
     expect(cash.accountCategory).toBe(ACCOUNT_CATEGORIES.general);
 
-    for (const override of [{ statementDay: 0 }, { dueDay: 32 }, { apr: -1 }, { apr: 100 }, { minPaymentFloor: -5 }]) {
+    for (const override of [
+      { statementDay: 0 },
+      { dueDay: 32 },
+      { apr: -1 },
+      { apr: 100 },
+      { interestMethod: 'yearly' as never },
+      { minPaymentFloor: -5 },
+    ]) {
       const res = await helpers.upsertCreditCard({
         accountId: card.id,
         payload: helpers.buildCreditCardTerms(override),

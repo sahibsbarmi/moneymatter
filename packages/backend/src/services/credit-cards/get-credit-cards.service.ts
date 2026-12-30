@@ -1,7 +1,8 @@
-import { cardMinimum, cardOwed, monthlyInterest, statementDates } from '@bt/shared/debt/card-math';
+import { cardMinimum, cardOwed, dailyInterest, monthlyInterest, statementDates } from '@bt/shared/debt/card-math';
 import {
   ACCOUNT_CATEGORIES,
   ACCOUNT_STATUSES,
+  type CardInterestMethod,
   type CreditCardApiResponse,
   type CreditCardStatement,
   type CreditCardStatementStatus,
@@ -35,52 +36,71 @@ const statementStatus = ({
   return isPastDue ? 'overdue' : 'due';
 };
 
-/** The card's balance when the statement closed, in minor units at its currency's decimals. */
-const balanceAtClose = async ({
+/** The last statement's figures, in minor units at the card's currency decimals. */
+const readStatement = async ({
   account,
-  dayAfterClose,
+  apr,
+  interestMethod,
+  closingDate,
+  previousClosingDate,
   today,
   timezone,
+  decimals,
+  owedAt,
 }: {
   account: Accounts;
-  dayAfterClose: string;
+  apr: number;
+  interestMethod: CardInterestMethod;
+  closingDate: string;
+  previousClosingDate: string;
   today: string;
   timezone: string;
-}): Promise<number> => {
-  const [inputs] = await loadForecastInputs({
-    userId: account.userId,
-    accounts: [account],
-    from: dayAfterClose,
-    to: today,
-    today,
-    timezone,
-  });
-  return inputs!.posted.reduce((balance, { minor }) => balance - minor, inputs!.anchor);
-};
+  decimals: number;
+  owedAt: (balance: number) => number;
+}): Promise<{ balance: number; interest: number; paidSince: number }> => {
+  const firstDay = addUtcDays({ date: previousClosingDate, days: 1 });
+  const [[inputs], credits] = await Promise.all([
+    loadForecastInputs({ userId: account.userId, accounts: [account], from: firstDay, to: today, today, timezone }),
+    findTransactions({
+      planned: 'exclude',
+      access: { accountOwner: account.userId },
+      balanceAdjustments: 'exclude',
+      transfers: 'include',
+      completeness: 'all',
+      where: {
+        accountId: account.id,
+        transactionType: TRANSACTION_TYPES.income,
+        time: { [Op.gte]: zonedDayStart({ day: firstDay, timezone }) },
+      },
+      attributes: ['amount', 'time'],
+    }),
+  ]);
+  const { anchor, posted } = inputs!;
 
-const creditsSince = async ({
-  account,
-  day,
-  timezone,
-}: {
-  account: Accounts;
-  day: string;
-  timezone: string;
-}): Promise<Money> => {
-  const credits = await findTransactions({
-    planned: 'exclude',
-    access: { accountOwner: account.userId },
-    balanceAdjustments: 'exclude',
-    transfers: 'include',
-    completeness: 'all',
-    where: {
-      accountId: account.id,
-      transactionType: TRANSACTION_TYPES.income,
-      time: { [Op.gte]: zonedDayStart({ day, timezone }) },
-    },
-    attributes: ['amount'],
-  });
-  return Money.sum(credits.map(({ amount }) => amount));
+  const owedOn = (day: string) =>
+    owedAt(posted.reduce((balance, item) => (item.day > day ? balance - item.minor : balance), anchor));
+  const isAfterClose = ({ time }: { time: Date }) => toZonedDateString({ date: time, timezone }) > closingDate;
+  const sumCredits = (rows: typeof credits): number =>
+    Money.sum(rows.map(({ amount }) => amount)).toMinorUnits({ decimals });
+
+  const balance = owedOn(closingDate);
+  // Paying the previous statement in full leaves the new one free of interest.
+  const isCarried = owedOn(previousClosingDate) > sumCredits(credits.filter((row) => !isAfterClose(row)));
+
+  let interest = 0;
+  if (isCarried && interestMethod === 'monthly') {
+    interest = monthlyInterest({ balance, apr });
+  } else if (isCarried) {
+    const dailyOwed: number[] = [];
+    for (let day = firstDay; day <= closingDate; day = addUtcDays({ date: day, days: 1 })) dailyOwed.push(owedOn(day));
+    interest = dailyInterest({ dailyOwed, apr });
+  }
+
+  return {
+    balance,
+    interest,
+    paidSince: sumCredits(credits.filter(isAfterClose)),
+  };
 };
 
 const buildCard = async ({
@@ -121,19 +141,20 @@ const buildCard = async ({
   let minimumRemaining = 0;
 
   if (details) {
-    const { closingDate, dueDate } = statementDates({
-      statementDay: details.statementDay,
-      dueDay: details.dueDay,
+    const { statementDay, dueDay, apr, interestMethod } = details;
+    const { closingDate, dueDate } = statementDates({ statementDay, dueDay, today });
+    const { closingDate: previousClosingDate } = statementDates({ statementDay, dueDay, today: closingDate });
+    const { balance, interest, paidSince } = await readStatement({
+      account,
+      apr,
+      interestMethod,
+      closingDate,
+      previousClosingDate,
       today,
+      timezone,
+      decimals,
+      owedAt,
     });
-    const dayAfterClose = addUtcDays({ date: closingDate, days: 1 });
-    const [closingBalance, credits] = await Promise.all([
-      balanceAtClose({ account, dayAfterClose, today, timezone }),
-      creditsSince({ account, day: dayAfterClose, timezone }),
-    ]);
-
-    const balance = owedAt(closingBalance);
-    const paidSince: number = credits.toMinorUnits({ decimals });
     const isMinimumManual = details.statementMinimum !== null && details.statementMinimumFor === closingDate;
     const minimum = isMinimumManual
       ? details.statementMinimum!.toMinorUnits({ decimals })
@@ -142,7 +163,7 @@ const buildCard = async ({
           balance,
           cardMinimum({
             balance,
-            interest: monthlyInterest({ balance, apr: details.apr }),
+            interest,
             percent: details.minPaymentPercent,
             floor: details.minPaymentFloor.toMinorUnits({ decimals }),
             includesInterest: details.minPaymentIncludesInterest,
@@ -182,6 +203,7 @@ const buildCard = async ({
           statementDay: details.statementDay,
           dueDay: details.dueDay,
           apr: details.apr,
+          interestMethod: details.interestMethod,
           minPaymentPercent: details.minPaymentPercent,
           minPaymentFloor: moneyToApiDecimal(details.minPaymentFloor),
           minPaymentIncludesInterest: details.minPaymentIncludesInterest,

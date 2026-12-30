@@ -1,4 +1,4 @@
-import { CREDIT_CARD_LIMITS } from '@bt/shared/types';
+import { CARD_INTEREST_METHODS, CREDIT_CARD_LIMITS } from '@bt/shared/types';
 import { boundedDecimalAmount } from '@common/lib/zod/custom-types';
 import { z } from 'zod';
 
@@ -8,6 +8,7 @@ export const upsertCreditCardBodySchema = z.object({
   statementDay: dayOfMonth(),
   dueDay: dayOfMonth(),
   apr: z.number().min(CREDIT_CARD_LIMITS.apr.min).max(CREDIT_CARD_LIMITS.apr.max),
+  interestMethod: z.enum(CARD_INTEREST_METHODS),
   minPaymentPercent: z
     .number()
     .min(CREDIT_CARD_LIMITS.minPaymentPercent.min)

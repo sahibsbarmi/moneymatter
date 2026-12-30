@@ -119,9 +119,8 @@ export const getDebtPlanInputs = async ({
         percent: terms.minPaymentPercent,
         floor: await toBase({ amount: Money.fromDecimal(terms.minPaymentFloor), currencyCode }),
         includesInterest: terms.minPaymentIncludesInterest,
-        firstMonth: statement.isMinimumManual
-          ? await toBase({ amount: Money.fromDecimal(statement.minimum), currencyCode })
-          : null,
+        firstMonth:
+          statement.balance > 0 ? await toBase({ amount: Money.fromDecimal(statement.minimum), currencyCode }) : null,
       },
       plannedPayment: null,
     });

@@ -38,10 +38,26 @@
       "statementDay": "Statement closing day",
       "dueDay": "Payment due day",
       "apr": "APR",
-      "minimumTitle": "Minimum payment: the larger of",
+      "minimumTitle": "Minimum payment",
       "minPercent": "Percent of balance",
       "minFloor": "Fixed amount",
-      "plusInterest": "Plus the month's interest",
+      "method": {
+        "interest": "Fixed + interest",
+        "percent": "Percent"
+      },
+      "methodHint": {
+        "interest": "The usual rule in Canada outside Quebec, often $10 plus interest.",
+        "percent": "The larger of the two. In Quebec it's 5% of the balance."
+      },
+      "interestTitle": "Interest charged",
+      "interestMethod": {
+        "daily": "Daily",
+        "monthly": "Monthly"
+      },
+      "interestHint": {
+        "daily": "On your balance each day. Needs all of the card's transactions, with the right dates.",
+        "monthly": "One twelfth of the APR on the statement balance."
+      },
       "statementMinimum": "Minimum on the {date} statement",
       "calculated": "Calculated",
       "save": "Save",

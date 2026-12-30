@@ -1,12 +1,21 @@
 import { type ACCOUNT_TYPES, CREDIT_BALANCE_STYLE } from '../types/accounts';
 
 const MONTHS_PER_YEAR = 12;
+const DAYS_PER_YEAR = 365;
 
 /** One month of interest, in the same integer minor units as the balance. */
 export const monthlyInterest = ({ balance, apr }: { balance: number; apr: number }): number =>
   Math.round((balance * apr) / 100 / MONTHS_PER_YEAR);
 
-/** The minimum payment on a card balance, in integer minor units; never more than the balance and its interest. */
+/** Interest on what was owed at the end of each day, in the same integer minor units. */
+export const dailyInterest = ({ dailyOwed, apr }: { dailyOwed: number[]; apr: number }): number =>
+  Math.round((dailyOwed.reduce((sum, owed) => sum + owed, 0) * apr) / 100 / DAYS_PER_YEAR);
+
+/**
+ * The minimum payment on a card balance: `floor` plus the interest with `includesInterest`,
+ * otherwise the larger of `floor` and `percent` of the balance. In integer minor units, and
+ * never more than the balance and its interest.
+ */
 export const cardMinimum = ({
   balance,
   interest,
@@ -21,8 +30,8 @@ export const cardMinimum = ({
   includesInterest: boolean;
 }): number => {
   if (balance <= 0) return 0;
-  const base = Math.max(Math.round((balance * percent) / 100), floor);
-  return Math.min(base + (includesInterest ? interest : 0), balance + interest);
+  const minimum = includesInterest ? floor + interest : Math.max(Math.round((balance * percent) / 100), floor);
+  return Math.min(minimum, balance + interest);
 };
 
 /**

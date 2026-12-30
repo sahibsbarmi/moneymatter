@@ -32,7 +32,7 @@ export type DebtMinimumRule =
       percent: number;
       floor: number;
       includesInterest: boolean;
-      /** What the current statement still asks for; null calculates it from the balance. */
+      /** The current statement's minimum; null calculates it from the balance. */
       firstMonth: number | null;
     }
   | { type: 'fixed'; amount: number }

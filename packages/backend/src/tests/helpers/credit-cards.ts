@@ -12,6 +12,7 @@ export const buildCreditCardTerms = (overrides: Partial<UpsertCreditCardPayload>
   statementDay: 5,
   dueDay: 26,
   apr: 20,
+  interestMethod: 'daily',
   minPaymentPercent: 3,
   minPaymentFloor: 10,
   minPaymentIncludesInterest: false,

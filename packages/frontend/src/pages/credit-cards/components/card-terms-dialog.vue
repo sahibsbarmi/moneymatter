@@ -3,14 +3,20 @@ import CurrencyChip from '@/components/common/currency-chip.vue';
 import ResponsiveDialog from '@/components/common/responsive-dialog.vue';
 import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
-import { Checkbox } from '@/components/lib/ui/checkbox';
+import { PillTabs } from '@/components/lib/ui/pill-tabs';
 import { useNotificationCenter } from '@/components/notification-center';
 import { useFormValidation } from '@/composable';
 import { useUpsertCreditCard } from '@/composable/data-queries/debts';
-import { useFormatCurrency } from '@/composable/formatters';
 import { useDateLocale } from '@/composable/use-date-locale';
 import { getCurrencyDecimals } from '@/js/helpers/currency-decimals';
-import { CREDIT_CARD_LIMITS, type CreditCardApiResponse, DEFAULT_CARD_MIN_PAYMENT } from '@bt/shared/types';
+import {
+  CARD_INTEREST_METHODS,
+  type CardInterestMethod,
+  CREDIT_CARD_LIMITS,
+  type CreditCardApiResponse,
+  DEFAULT_CARD_INTEREST_METHOD,
+  DEFAULT_CARD_MIN_PAYMENT,
+} from '@bt/shared/types';
 import { between, integer, minValue, required } from '@vuelidate/validators';
 import { parseISO } from 'date-fns';
 import { computed, reactive, watch } from 'vue';
@@ -19,12 +25,13 @@ import { useI18n } from 'vue-i18n';
 const FORM_ID = 'card-terms-form';
 const LAST_DAY = 31;
 
+type MinimumMethod = 'interest' | 'percent';
+
 const props = defineProps<{ card: CreditCardApiResponse; name: string }>();
 const open = defineModel<boolean>('open', { required: true });
 
 const { t } = useI18n();
 const { format } = useDateLocale();
-const { formatAmountByCurrencyCode } = useFormatCurrency();
 const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
 const { mutateAsync, isPending } = useUpsertCreditCard();
 
@@ -36,13 +43,23 @@ const buildForm = () => {
     statementDay: terms?.statementDay ?? (null as number | null),
     dueDay: terms?.dueDay ?? (null as number | null),
     apr: terms?.apr ?? (null as number | null),
-    minPaymentPercent: (terms?.minPaymentPercent ?? DEFAULT_CARD_MIN_PAYMENT.percent) as number | null,
+    interestMethod: terms?.interestMethod ?? DEFAULT_CARD_INTEREST_METHOD,
+    minPaymentPercent: (terms?.minPaymentPercent || DEFAULT_CARD_MIN_PAYMENT.percent) as number | null,
     minPaymentFloor: (terms?.minPaymentFloor ?? DEFAULT_CARD_MIN_PAYMENT.floor) as number | null,
-    minPaymentIncludesInterest: terms?.minPaymentIncludesInterest ?? false,
+    method: ((terms?.minPaymentIncludesInterest ?? true) ? 'interest' : 'percent') as MinimumMethod,
     statementMinimum: statement?.isMinimumManual ? statement.minimum : (null as number | null),
   };
 };
 const form = reactive(buildForm());
+
+const methods = computed(() => [
+  { value: 'interest', label: t('creditCards.form.method.interest') },
+  { value: 'percent', label: t('creditCards.form.method.percent') },
+]);
+
+const interestMethods = computed(() =>
+  CARD_INTEREST_METHODS.map((value) => ({ value, label: t(`creditCards.form.interestMethod.${value}`) })),
+);
 
 const day = { required, integer, between: between(1, LAST_DAY) };
 const rules = {
@@ -89,9 +106,10 @@ const submit = async () => {
       statementDay: form.statementDay!,
       dueDay: form.dueDay!,
       apr: form.apr!,
+      interestMethod: form.interestMethod,
       minPaymentPercent: form.minPaymentPercent!,
       minPaymentFloor: form.minPaymentFloor!,
-      minPaymentIncludesInterest: form.minPaymentIncludesInterest,
+      minPaymentIncludesInterest: form.method === 'interest',
       statementMinimum: form.statementMinimum,
     });
     addSuccessNotification(t('creditCards.form.saved'));
@@ -146,8 +164,16 @@ const submit = async () => {
 
       <fieldset class="grid gap-3">
         <legend class="mb-3 text-sm font-medium">{{ $t('creditCards.form.minimumTitle') }}</legend>
+        <PillTabs
+          :model-value="form.method"
+          :items="methods"
+          full-width
+          @update:model-value="form.method = $event as MinimumMethod"
+        />
+        <p class="text-muted-foreground text-sm">{{ $t(`creditCards.form.methodHint.${form.method}`) }}</p>
         <div class="grid grid-cols-2 items-start gap-4">
           <InputField
+            v-if="form.method === 'percent'"
             v-model="form.minPaymentPercent"
             type="number"
             only-positive
@@ -173,27 +199,29 @@ const submit = async () => {
             <template #iconTrailing><CurrencyChip :code="card.currencyCode" /></template>
           </InputField>
         </div>
-        <label class="flex items-center gap-2 text-sm">
-          <Checkbox
-            :model-value="form.minPaymentIncludesInterest"
-            @update:model-value="form.minPaymentIncludesInterest = $event === true"
+
+        <template v-if="form.method === 'interest'">
+          <p class="mt-2 text-sm font-medium">{{ $t('creditCards.form.interestTitle') }}</p>
+          <PillTabs
+            :model-value="form.interestMethod"
+            :items="interestMethods"
+            full-width
+            @update:model-value="form.interestMethod = $event as CardInterestMethod"
           />
-          {{ $t('creditCards.form.plusInterest') }}
-        </label>
+          <p class="text-muted-foreground text-sm">
+            {{ $t(`creditCards.form.interestHint.${form.interestMethod}`) }}
+          </p>
+        </template>
       </fieldset>
 
       <InputField
-        v-if="statementMinimumLabel && card.statement"
+        v-if="statementMinimumLabel"
         v-model="form.statementMinimum"
         type="number"
         only-positive
         :decimals="decimals"
         :label="statementMinimumLabel"
-        :placeholder="
-          card.statement.isMinimumManual
-            ? $t('creditCards.form.calculated')
-            : formatAmountByCurrencyCode({ amount: card.statement.minimum, currencyCode: card.currencyCode })
-        "
+        :placeholder="$t('creditCards.form.calculated')"
         trailing-icon-css-class="px-2"
       >
         <template #iconTrailing><CurrencyChip :code="card.currencyCode" /></template>

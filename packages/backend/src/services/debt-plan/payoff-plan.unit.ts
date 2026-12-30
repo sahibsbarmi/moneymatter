@@ -1,4 +1,4 @@
-import { cardMinimum, cardOwed, statementDates } from '@bt/shared/debt/card-math';
+import { cardMinimum, cardOwed, dailyInterest, monthlyInterest, statementDates } from '@bt/shared/debt/card-math';
 import { MAX_PLAN_MONTHS, buildPayoffPlan, orderDebts } from '@bt/shared/debt/payoff-plan';
 import { ACCOUNT_TYPES, type DebtStrategy, type PlanDebt, type RecordId } from '@bt/shared/types';
 import { describe, expect, it } from '@jest/globals';
@@ -141,14 +141,28 @@ describe('cardMinimum', () => {
     ['the percent above the floor', { balance: 100_000, interest: 1500, ...rule }, 3000],
     ['the floor on a small balance', { balance: 10_000, interest: 150, ...rule }, 1000],
     [
-      'the floor plus interest',
-      { balance: 100_000, interest: 1500, ...rule, percent: 0, includesInterest: true },
+      'the floor plus interest, without the percent',
+      { balance: 100_000, interest: 1500, ...rule, includesInterest: true },
       2500,
     ],
     ['never more than what is owed', { balance: 500, interest: 0, ...rule }, 500],
     ['nothing on an empty card', { balance: 0, interest: 0, ...rule }, 0],
   ])('%s', (_name, input, expected) => {
     expect(cardMinimum(input)).toBe(expected);
+  });
+});
+
+describe('dailyInterest', () => {
+  it('charges a day of the yearly rate on each day', () => {
+    expect(dailyInterest({ dailyOwed: Array.from({ length: 30 }, () => 410_493), apr: 20.95 })).toBe(7068);
+    expect(dailyInterest({ dailyOwed: [], apr: 20.95 })).toBe(0);
+  });
+});
+
+describe('monthlyInterest', () => {
+  it('charges a twelfth of the yearly rate', () => {
+    // From a real statement: 10,947.00 at 21.99% charged 200.60.
+    expect(monthlyInterest({ balance: 1_094_700, apr: 21.99 })).toBe(20_060);
   });
 });
 

@@ -20,7 +20,10 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 </Steps>
 
 - **Statement left** is the card's balance on the last closing day, minus payments and other credits since then.
-- **Minimum left** is the larger of a percent of the statement and a fixed amount, with the month's interest on top if you tick **Plus the month's interest**. If your statement shows a different minimum, type it in. It applies to that statement only.
+- **Minimum left** is the statement's minimum payment, less what you've paid since. Pick how your card works it out:
+  - **Fixed + interest** adds the statement's interest to a fixed amount. Choose whether your bank charges it **Daily**, on your balance each day, or **Monthly**, as one twelfth of the APR on the statement balance. It's zero if you paid the previous statement in full.
+  - **Percent** is the larger of a percent of the statement and a fixed amount. It doesn't use the APR.
+- Fees and past due amounts aren't included. If your statement shows a different minimum, type it in. It applies to that statement only.
 - **Past due** means the due date has passed and the payments recorded since the closing day don't cover the minimum.
 
 Record card payments as [transfers](/transfers-and-refunds/how-transfers-work/) from your bank account to the card. They aren't spending, because the purchases already are.

@@ -1,4 +1,4 @@
-import { RecordId } from '@bt/shared/types';
+import { type CardInterestMethod, DEFAULT_CARD_INTEREST_METHOD, RecordId } from '@bt/shared/types';
 import { IdColumn } from '@common/types/id-column';
 import { Money } from '@common/types/money';
 import { MoneyField } from '@common/types/money-column';
@@ -34,6 +34,9 @@ export default class CreditCardDetails extends Model {
   set apr(val: number | string) {
     this.setDataValue('apr', typeof val === 'number' ? val.toFixed(4) : val);
   }
+
+  @Column({ type: DataType.STRING, allowNull: false, defaultValue: DEFAULT_CARD_INTEREST_METHOD })
+  declare interestMethod: CardInterestMethod;
 
   @Column({ type: DataType.DECIMAL(7, 4), allowNull: false })
   get minPaymentPercent(): number {
